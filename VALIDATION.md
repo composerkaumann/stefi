@@ -133,3 +133,26 @@ and close. The share remained mounted throughout. Actual server outages and
 reconnection timing were not tested. Cancellation can only take effect after
 a pending filesystem call returns. Check the logged destination for a possible
 partial copy before retrying.
+
+## Large-file copy measurements on 2026-12-16
+
+Compared a353d29 with a reusable 4 MiB buffer. A standalone optimized Swift
+driver compiled with swiftc -O called FileSafety.publish with rename and link
+forced to ENOTSUP. Each run used a fresh process, measured wall time through
+SHA-256 read-back and close, and sampled getrusage(RUSAGE_SELF).ru_maxrss.
+These measurements exclude the GUI and FFmpeg. The 129,378,602-byte MKV was
+generated with testsrc2 at 3840x2160, 24 fps, 15 s, MPEG-4 q3 and AC-3 5.1.
+
+| Storage | Peak RSS before | Peak RSS after | Seconds before | Seconds after |
+|---|---|---|---|---|
+| Local | 140.2 MiB | 12.2 MiB | 0.123, 0.145, 0.138 | 0.176, 0.140, 0.138 |
+| SMB | 140.3 MiB | 12.3 MiB | 4.411, 0.860 | 4.816, 1.216 |
+
+SMB order was old, new, new, old. Both new timings were slower in their
+respective pairs. Cache state was uncontrolled and samples varied widely.
+These results demonstrate a memory reduction, with no demonstrated speedup.
+
+A local 2 GiB sparse zero-filled input peaked at 12.3 MiB with the new code.
+Two further 4 MiB buffer runs took 1.886 and 1.880 s. A 1 MiB variant took
+1.892 and 1.979 s at roughly 9.3 MiB. Retained the existing 4 MiB block size.
+The sparse input exercises file size and buffer reuse, not film decoding.

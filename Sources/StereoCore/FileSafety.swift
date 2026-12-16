@@ -96,24 +96,35 @@ public enum FileSafety {
         }
         var identity = stat()
         guard fstat(fd, &identity) == 0 else { throw failure(errno) }
+        // Reuse one allocation across copying and read-back, including the final short block.
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 4 * 1024 * 1024, alignment: 64)
+        defer { buffer.deallocate() }
+        guard let base = buffer.baseAddress else { throw failure(ENOMEM) }
+        func readBlock(_ descriptor: Int32) throws -> UnsafeRawBufferPointer {
+            while true {
+                try token.check()
+                let count = Darwin.read(descriptor, base, buffer.count)
+                if count < 0 && errno == EINTR { continue }
+                guard count >= 0 else { throw failure(errno) }
+                return UnsafeRawBufferPointer(start: base, count: count)
+            }
+        }
         var sourceHash = SHA256()
         var copied: Int64 = 0
         var lastUpdate = Date.distantPast
         while true {
-            try token.check()
-            guard let data = try input.read(upToCount: 4 * 1024 * 1024), !data.isEmpty else { break }
-            sourceHash.update(data: data)
-            try data.withUnsafeBytes { buffer in
-                var offset = 0
-                while offset < buffer.count {
-                    try token.check()
-                    let count = operations.write(fd, buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
-                    if count < 0 && errno == EINTR { continue }
-                    guard count > 0 else { throw failure(count == 0 ? EIO : errno) }
-                    offset += count
-                }
+            let block = try readBlock(input.fileDescriptor)
+            if block.isEmpty { break }
+            sourceHash.update(bufferPointer: block)
+            var offset = 0
+            while offset < block.count {
+                try token.check()
+                let count = operations.write(fd, base.advanced(by: offset), block.count - offset)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { throw failure(count == 0 ? EIO : errno) }
+                offset += count
             }
-            copied += Int64(data.count)
+            copied += Int64(block.count)
             if Date().timeIntervalSince(lastUpdate) >= 1 {
                 log("Saving output: \(ByteCountFormatter.string(fromByteCount: copied, countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: sourceInfo.st_size, countStyle: .file))\n")
                 lastUpdate = Date()
@@ -123,16 +134,12 @@ public enum FileSafety {
         guard operations.synchronize(fd) == 0 else { throw failure(errno) }
         guard lseek(fd, 0, SEEK_SET) == 0 else { throw failure(errno) }
         var outputHash = SHA256()
-        var buffer = [UInt8](repeating: 0, count: 4 * 1024 * 1024)
         var verified: Int64 = 0
         while true {
-            try token.check()
-            let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress!, $0.count) }
-            if count < 0 && errno == EINTR { continue }
-            guard count >= 0 else { throw failure(errno) }
-            if count == 0 { break }
-            outputHash.update(data: Data(buffer.prefix(count)))
-            verified += Int64(count)
+            let block = try readBlock(fd)
+            if block.isEmpty { break }
+            outputHash.update(bufferPointer: block)
+            verified += Int64(block.count)
         }
         guard copied == verified, sourceHash.finalize() == outputHash.finalize() else {
             throw CleanupError.message("Saved output did not pass its byte-for-byte verification.")
