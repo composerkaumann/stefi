@@ -47,7 +47,10 @@ Check the selection when track metadata is missing or incorrect.
 
 SteFi keeps one audio track. Compatible mono and stereo are copied unchanged.
 Dolby and DTS are converted even in mono. All tracks requiring conversion
-are encoded as stereo AAC at a target of 320 kb/s and the source sample rate. Unknown or
+are encoded as stereo AAC at a target of 320 kb/s and the source sample rate.
+Before AAC encoding, SteFi limits stereo peaks to 0.85 of full scale with
+delay compensation and no makeup gain. AAC encoding can still alter peaks.
+Copied tracks bypass the filter. Unknown or
 unsupported rates fail safely. Video, subtitles, data, attachments and chapters
 are preserved when supported by the destination format. Unsupported stream/container
 combinations fail rather than silently dropping streams.

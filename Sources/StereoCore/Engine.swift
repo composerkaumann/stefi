@@ -84,7 +84,12 @@ public struct CleanupEngine: Sendable {
             "-map_metadata", "0", "-map_chapters", "0"]
         if AudioPolicy.canCopy(stream) { args += ["-c", "copy"] }
         else {
-            args += ["-c:v", "copy", "-c:s", "copy", "-c:d", "copy", "-c:t", "copy",
+            // Mix in floating point before limiting. Leave AAC headroom without
+            // makeup gain and compensate for the limiter's lookahead delay.
+            let mix = "aformat=sample_fmts=fltp:channel_layouts=stereo"
+            let limiter = "alimiter=limit=0.85:level=0:latency=1"
+            args += ["-filter:a:0", mix + "," + limiter,
+                     "-c:v", "copy", "-c:s", "copy", "-c:d", "copy", "-c:t", "copy",
                      "-c:a:0", "aac", "-b:a:0", "320k", "-ac:a:0", "2", "-ar:a:0", String(stream.rate)]
         }
         args.append(temporary.path)

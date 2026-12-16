@@ -404,3 +404,36 @@ func commentaryDefaultDoesNotReplaceDolbyProgram() throws {
     #expect(probe.audio.map(\.codec) == ["aac"])
     #expect(probe.audio.first?.channels == 2)
 }
+
+@Test(.enabled(if: ToolPaths.discover(custom: ProcessInfo.processInfo.environment["STEREO_TEST_TOOLS"]) != nil))
+func stereoLimiterProtectsPeaksAndKeepsCenterLevel() throws {
+    let tools = try #require(ToolPaths.discover(custom: ProcessInfo.processInfo.environment["STEREO_TEST_TOOLS"]))
+    let engine = CleanupEngine(tools: tools)
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let token = CancellationToken()
+    let tone = "0.5*sin(2*PI*440*t)"
+    for centerOnly in [true, false] {
+        let source = root.appendingPathComponent("mix-\(centerOnly).mkv")
+        let signal = centerOnly ? "0|0|\(tone)|0|0|0" : Array(repeating: tone, count: 6).joined(separator: "|")
+        let result = try ProcessRunner.run(tools.ffmpeg, [
+            "-v", "error", "-f", "lavfi", "-i", "color=size=64x64:duration=1",
+            "-f", "lavfi", "-i", "aevalsrc=\(signal):s=48000:d=1:c=5.1",
+            "-c:v", "mpeg4", "-c:a", "flac", source.path
+        ], token: token)
+        try #require(result.status == 0, Comment(rawValue: result.stderr))
+        let job = try MediaCandidate(url: source, probe: engine.probe(source, token: token), stamp: FileStamp.read(source))
+        let output = try engine.convert(job, allowMKV: false, token: token)
+        let decoded = try ProcessRunner.run(tools.ffmpeg, [
+            "-v", "error", "-i", output.path, "-map", "0:a:0", "-f", "f32le", "-"
+        ], token: token)
+        try #require(decoded.status == 0)
+        let samples = decoded.stdout.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        #expect(abs(samples.count - 96_000) <= 2_048)
+        for channel in 0...1 {
+            let peak = stride(from: channel, to: samples.count, by: 2).map { abs(samples[$0]) }.max() ?? 0
+            #expect((centerOnly ? 0.33...0.38 : 0.80...1.0).contains(Double(peak)))
+        }
+    }
+}
