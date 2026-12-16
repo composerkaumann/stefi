@@ -6,8 +6,10 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
+            if model.folder != nil {
+                header
+                Divider()
+            }
             if model.tools == nil {
                 ContentUnavailableView {
                     Label("FFmpeg tools needed", systemImage: "wrench.and.screwdriver")
@@ -26,7 +28,8 @@ struct ContentView: View {
                     Text(model.folder == nil ? "Choose a folder. Videos and subtitles stay untouched; only audio is cleaned up."
                          : "Only this folder is scanned, never its subfolders. Files with one compatible mono or stereo track are left alone.")
                 } actions: {
-                    if !model.busy { Button("Choose Folder…", action: model.chooseFolder) }
+                    if !model.busy { Button("Choose Folder…", systemImage: "folder", action: model.chooseFolder)
+                            .buttonStyle(.glassProminent).controlSize(.large) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -38,22 +41,34 @@ struct ContentView: View {
                 .listStyle(.inset)
             }
             ProcessingLog(model: model)
-            Divider()
-            footer
+            if model.folder != nil || model.busy {
+                Divider()
+                footer
+            }
         }
         .frame(minWidth: 920, minHeight: 610)
         .sheet(isPresented: $model.showInstallHelp, onDismiss: model.installationDismissed) {
             InstallationView(model: model)
         }
         .toolbar {
-            ToolbarItemGroup {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("Open Another Folder…", systemImage: "folder", action: model.chooseFolder)
+                    .help("Open another video folder (O)")
+                    .disabled(model.busy)
+                Button("Rescan", systemImage: "arrow.clockwise", action: model.scan)
+                    .help("Rescan this folder and clear the selection (R)")
+                    .disabled(model.busy || model.folder == nil || model.tools == nil)
+            }
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("FFmpeg Installation Guide…") { model.showInstallHelp = true }
                     Button("Choose FFmpeg Tools…", action: model.chooseTools)
                     if let tools = model.tools {
                         Text(tools.ffmpeg.deletingLastPathComponent().path)
                     }
-                } label: { Image(systemName: "gearshape") }.disabled(model.busy)
+                } label: { Label("FFmpeg Tools", systemImage: "gearshape") }
+                .disabled(model.busy)
             }
         }
     }
@@ -61,27 +76,19 @@ struct ContentView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
-                Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 48, height: 48)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("SteFi").font(.system(size: 26, weight: .semibold))
-                    Text(model.folder?.path ?? "AAC 320 kb/s when needed · Original sample rate")
-                        .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                Image(systemName: "folder.fill")
+                    .font(.title).foregroundStyle(.tint).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.folder?.lastPathComponent ?? "")
+                        .font(.title2.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                    Text(model.folder?.path ?? "")
+                        .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        .truncationMode(.middle).textSelection(.enabled)
                 }
                 Spacer()
-                VStack(alignment: .trailing, spacing: 4) {
-                    Label("Originals protected", systemImage: "lock.shield").font(.callout.weight(.medium))
-                    Text("No overwriting. No subfolders.").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            HStack(spacing: 10) {
-                Button(action: model.chooseFolder) { Label("Open Another Folder (O)", systemImage: "folder") }
-                    .keyboardShortcut("o", modifiers: []).disabled(model.busy)
-                    .help("Open another video folder — O (no Command key)")
-                Button(action: model.scan) { Label("Rescan (R)", systemImage: "arrow.clockwise") }
-                    .keyboardShortcut("r", modifiers: []).disabled(model.busy || model.folder == nil || model.tools == nil)
-                    .help("Rescan this folder and clear the selection — R (no Command key)")
-                Spacer()
-                Text("Select files to process").font(.caption).foregroundStyle(.secondary)
+                Label("Originals protected", systemImage: "lock.shield")
+                    .font(.callout.weight(.medium)).foregroundStyle(.secondary)
+                    .help("Existing files stay untouched. Subfolders are skipped.")
             }
             if !model.rows.isEmpty {
                 HStack(spacing: 18) {
@@ -90,9 +97,9 @@ struct ContentView: View {
                     Spacer()
                     Button("Select All") { model.selectAll(true) }.keyboardShortcut("a")
                     Button("Clear") { model.selectAll(false) }
-                }.font(.callout).disabled(model.busy)
+                }.font(.callout).controlSize(.small).disabled(model.busy)
             }
-        }.padding(20)
+        }.padding(.horizontal, 20).padding(.vertical, 14)
     }
 
     private func movieRow(index: Int, row: MovieRow) -> some View {
@@ -105,14 +112,24 @@ struct ContentView: View {
                     Text(row.candidate.url.lastPathComponent).font(.headline).lineLimit(2).textSelection(.enabled)
                     Spacer()
                     Text(AudioPolicy.canCopy(row.candidate.selected) ? (row.candidate.selected.channels == 1 ? "COPY MONO" : "COPY STEREO") : "AAC 320k")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .font(.caption.monospaced().weight(.semibold)).fixedSize()
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(AudioPolicy.canCopy(row.candidate.selected) ? Color.green.opacity(0.13) : Color.orange.opacity(0.13), in: Capsule())
                 }
-                Picker("Keep audio", selection: $model.rows[index].candidate.selectedIndex) {
-                    ForEach(row.candidate.probe.programAudio) { stream in Text(stream.label).tag(stream.index) }
+                HStack(spacing: 8) {
+                    Text("Keep audio").foregroundStyle(.secondary).accessibilityHidden(true)
+                    if model.busy || row.output != nil || row.candidate.probe.programAudio.count == 1 {
+                        Text(row.candidate.selected.label)
+                            .lineLimit(1).truncationMode(.middle)
+                            .accessibilityLabel("Keep audio, \(row.candidate.selected.label)")
+                    } else {
+                        Picker("Keep audio", selection: $model.rows[index].candidate.selectedIndex) {
+                            ForEach(row.candidate.probe.programAudio) { stream in Text(stream.label).tag(stream.index) }
+                        }
+                        .labelsHidden().pickerStyle(.menu)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .pickerStyle(.menu).disabled(model.busy || row.output != nil)
                 if row.candidate.warning {
                     Label("Not the original default audio — check language and title.", systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
@@ -131,6 +148,7 @@ struct ContentView: View {
                 if let error = row.error { Text(error).font(.caption).foregroundStyle(.red).lineLimit(3).textSelection(.enabled) }
             }
         }.padding(.vertical, 10)
+            .listRowBackground(row.checked ? Color.accentColor.opacity(0.08) : Color.clear)
             .accessibilityElement(children: .contain)
     }
 
@@ -145,17 +163,29 @@ struct ContentView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if model.busy {
-                    Button(model.cancelling ? "Stopping…" : "Stop", action: model.stop).disabled(model.cancelling)
-                } else {
-                    Button("Process All (0)") { model.run(all: true) }
-                        .keyboardShortcut("0", modifiers: []).disabled(model.pending.isEmpty)
-                    Button("Process Selected (\(model.selected.count))") { model.run(all: false) }
-                        .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(model.selected.isEmpty)
-                        .help("Process only checked files — Enter / Return")
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 12) {
+                        if model.busy {
+                            Button(action: model.stop) {
+                                Label(model.cancelling ? "Stopping…" : "Stop", systemImage: "stop.fill")
+                            }
+                            .buttonStyle(.glass).disabled(model.cancelling)
+                        } else {
+                            Button("Process All", action: { model.run(all: true) })
+                                .keyboardShortcut("0", modifiers: []).buttonStyle(.glass)
+                                .disabled(model.pending.isEmpty).help("Process all pending files (0)")
+                            Button(action: { model.run(all: false) }) {
+                                Label("Process Selected (\(model.selected.count))", systemImage: "play.fill")
+                            }
+                            .keyboardShortcut(.defaultAction).buttonStyle(.glassProminent)
+                            .disabled(model.selected.isEmpty)
+                            .help("Process only checked files — Enter / Return")
+                        }
+                    }
+                    .controlSize(.large).fixedSize()
                 }
             }
-        }.padding(20)
+        }.padding(.horizontal, 20).padding(.vertical, 14)
     }
 }
 
@@ -167,10 +197,10 @@ private struct ProcessingLog: View {
             Divider()
             DisclosureGroup(isExpanded: $model.showLog) {
                 ScrollView {
-                    Text(model.logText).font(.system(size: 11, design: .monospaced))
+                    Text(model.logText).font(.caption.monospaced())
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(8)
                 }
-                .frame(height: 150).background(.background)
+                .frame(height: model.jobStarted == nil ? 150 : 90).background(.background)
                 HStack { Spacer(); Button("Save Log…", action: model.saveLog).controlSize(.small) }
             } label: { Label("Processing log", systemImage: "text.alignleft").font(.callout) }
             .padding(.horizontal, 20).padding(.vertical, 8)

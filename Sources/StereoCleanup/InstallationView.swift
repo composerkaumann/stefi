@@ -34,7 +34,7 @@ struct InstallationView: View {
                 Spacer()
                 Button("Close") { model.showInstallHelp = false }.keyboardShortcut(.cancelAction)
                 Button("Check Again", action: model.checkTools).keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
             }
         }.padding(26).frame(width: 680)
     }

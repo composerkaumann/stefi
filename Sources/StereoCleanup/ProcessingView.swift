@@ -19,8 +19,8 @@ struct ProcessingView: View {
                     Spacer()
                     Text("\(time(stats.seconds)) / \(time(model.currentDuration > 0 ? model.currentDuration : nil))")
                         .font(.callout.monospacedDigit())
-                    Text(fileFraction == nil ? "—" : String(format: "%.1f%%", (finished ? 1 : min(0.99, fileFraction!)) * 100))
-                        .font(.callout.weight(.semibold).monospacedDigit()).frame(width: 64, alignment: .trailing)
+                    Text(fileFraction.map { (finished ? 1 : min(0.99, $0)).formatted(.percent.precision(.fractionLength(1))) } ?? "—")
+                        .font(.callout.weight(.semibold).monospacedDigit()).fixedSize()
                 }
                 ProgressView(value: finished ? 1 : min(0.99, fileFraction ?? 0))
                     .help("Current file. Completion includes checking the output before saving it.")
@@ -39,12 +39,12 @@ struct ProcessingView: View {
                 HStack {
                     Text("Batch progress").foregroundStyle(.secondary)
                     ProgressView(value: model.fraction).frame(maxWidth: 160)
-                    Text(String(format: "%.0f%%", model.fraction * 100)).monospacedDigit().foregroundStyle(.secondary)
+                    Text(model.fraction, format: .percent.precision(.fractionLength(0))).monospacedDigit().foregroundStyle(.secondary)
                     Spacer()
                     Text("Live FFmpeg statistics").foregroundStyle(.tertiary)
                 }.font(.caption)
             }.padding(16)
-                .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary, lineWidth: 1))
         }
     }
@@ -52,14 +52,14 @@ struct ProcessingView: View {
     private func metric(_ title: String, value: String, note: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 20, weight: .semibold, design: .rounded).monospacedDigit())
-            Text(note).font(.system(size: 10)).foregroundStyle(.tertiary)
+            Text(value).font(.title2.weight(.semibold).monospacedDigit()).fontDesign(.rounded)
+            Text(note).font(.caption2).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func positive(_ value: Double?, suffix: String) -> String {
         guard let value, value.isFinite, value > 0 else { return "—" }
-        return String(format: "%.1f", value) + suffix
+        return value.formatted(.number.precision(.fractionLength(1))) + suffix
     }
     private func time(_ value: Double?) -> String {
         guard let value, value.isFinite, value >= 0, value < 3_155_760_000 else { return "—" }
