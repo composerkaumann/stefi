@@ -1,5 +1,6 @@
 import Observation
 import AppKit
+import UniformTypeIdentifiers
 import StereoCore
 
 struct MovieRow: Identifiable {
@@ -16,11 +17,14 @@ struct MovieRow: Identifiable {
 @Observable
 final class AppModel {
     var folder: URL?
+    private(set) var addedFiles: [URL] = []
+    @ObservationIgnored private var scannedPaths = Set<String>()
+    var hasInputs: Bool { folder != nil || !addedFiles.isEmpty }
     var rows: [MovieRow] = []
     var busy = false
     var scanning = false
     var cancelling = false
-    var status = "Choose a folder to get started."
+    var status = ""
     var fraction = 0.0
     var logText = ""
     var showLog = false
@@ -55,7 +59,6 @@ final class AppModel {
         prompted = true
         NSApp.activate()
         if tools == nil { missingToolsAlert() }
-        else { chooseFolder() }
     }
 
     func missingToolsAlert() {
@@ -75,7 +78,7 @@ final class AppModel {
             return
         }
         installStatus = "FFmpeg and ffprobe found."
-        status = "FFmpeg is ready. Choose a video folder."
+        status = String(localized: "FFmpeg is ready. Open a folder or add files.")
         resumeAfterInstallation = true
         if showInstallHelp { showInstallHelp = false }
         else { installationDismissed() }
@@ -84,7 +87,7 @@ final class AppModel {
     func installationDismissed() {
         guard resumeAfterInstallation else { return }
         resumeAfterInstallation = false
-        if folder == nil { chooseFolder() } else { scan() }
+        if hasInputs { scan() }
     }
 
     func chooseFolder() {
@@ -92,12 +95,33 @@ final class AppModel {
         guard tools != nil else { missingToolsAlert(); return }
         let panel = NSOpenPanel()
         panel.title = "Choose the folder containing your videos"
-        panel.prompt = "Scan Folder"
+        panel.prompt = "Open Folder"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.directoryURL = folder
-        if panel.runModal() == .OK, let url = panel.url { folder = url; scan() }
+        if panel.runModal() == .OK, let url = panel.url {
+            scan(folder: url, files: [], appending: false)
+        }
+    }
+
+    func chooseFiles() {
+        guard !busy else { return }
+        guard tools != nil else { missingToolsAlert(); return }
+        let panel = NSOpenPanel()
+        panel.title = String(localized: "Add video files")
+        panel.prompt = String(localized: "Add Files")
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = AudioPolicy.videoExtensions.compactMap { UTType(filenameExtension: $0) }
+        panel.directoryURL = addedFiles.last?.deletingLastPathComponent() ?? folder
+        if panel.runModal() == .OK { addFiles(panel.urls) }
+    }
+
+    func addFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        scan(folder: nil, files: urls, appending: true)
     }
 
     func chooseTools() {
@@ -112,22 +136,28 @@ final class AppModel {
             if candidate.available {
                 UserDefaults.standard.set(url.path, forKey: "ToolDirectory")
                 tools = candidate
-                if folder != nil { scan() }
+                if hasInputs { scan() }
             } else { alert("FFmpeg tools not found", "This folder must contain executable files named ffmpeg and ffprobe.") }
         }
     }
 
     func scan() {
-        guard !busy, let folder else { return }
+        guard hasInputs else { return }
+        scan(folder: folder, files: addedFiles, appending: false)
+    }
+
+    private func scan(folder directory: URL?, files: [URL], appending: Bool) {
+        guard !busy else { return }
+        let excluded = appending ? scannedPaths : []
         guard let tools else {
             status = "FFmpeg and ffprobe are missing. Open the installation guide."
             missingToolsAlert()
             return
         }
-        rows = []; inspected = 0; alreadyReady = 0; fraction = 0; logText = ""; showLog = false
+        fraction = 0
         jobStarted = nil; jobFinished = nil
         busy = true; scanning = true; cancelling = false
-        status = "Scanning this folder only…"
+        status = String(localized: "Scanning videos…")
         let cancellation = CancellationToken()
         token = cancellation
         let engine = CleanupEngine(tools: tools)
@@ -137,7 +167,7 @@ final class AppModel {
                 let (updates, sender) = AsyncStream<(String, Int, Int)>.makeStream(bufferingPolicy: .bufferingNewest(1))
                 let worker = Task.detached(priority: .userInitiated) {
                     defer { sender.finish() }
-                    return try engine.scan(folder, token: cancellation) { name, current, total in
+                    return try engine.scan(folder: directory, additionalFiles: files, excluding: excluded, token: cancellation) { name, current, total in
                         sender.yield((name, current, total))
                     }
                 }
@@ -147,9 +177,29 @@ final class AppModel {
                     fraction = Double(current) / Double(max(1, total))
                 }
                 let result = try await worker.value
-                rows = result.candidates.map { MovieRow(candidate: $0) }
-                inspected = result.inspected; alreadyReady = result.ready
-                status = "\(rows.count) need cleanup · \(alreadyReady) already have one mono / suitable stereo track"
+                try cancellation.check()
+                if appending {
+                    guard !result.files.isEmpty else {
+                        status = String(localized: "No new supported video files to add.")
+                        finish()
+                        return
+                    }
+                    addedFiles += result.files
+                } else {
+                    folder = directory
+                    addedFiles = files
+                    rows = []
+                    inspected = 0
+                    alreadyReady = 0
+                    scannedPaths.removeAll()
+                    logText = ""
+                    showLog = false
+                }
+                scannedPaths.formUnion(result.files.map { $0.standardizedFileURL.path })
+                rows += result.candidates.map { MovieRow(candidate: $0) }
+                inspected += result.inspected
+                alreadyReady += result.ready
+                status = String(localized: "\(pending.count) need cleanup · \(alreadyReady) already compatible")
                 if !result.warnings.isEmpty {
                     appendLog(result.warnings.joined(separator: "\n") + "\n")
                     status += " · \(result.warnings.count) unreadable / no-audio files (see log)"

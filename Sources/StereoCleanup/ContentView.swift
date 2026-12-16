@@ -6,7 +6,7 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.folder != nil {
+            if model.hasInputs {
                 header
                 Divider()
             }
@@ -22,14 +22,27 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.rows.isEmpty {
                 ContentUnavailableView {
-                    Label(model.scanning ? "Scanning videos…" : (model.folder == nil ? "One folder. One stereo track." : "Nothing to clean up"),
+                    Label(model.scanning ? "Scanning videos…" : (model.hasInputs ? "Nothing to clean up" : "Drop video files here"),
                           systemImage: model.scanning ? "waveform" : "waveform.circle")
                 } description: {
-                    Text(model.folder == nil ? "Choose a folder. Videos and subtitles stay untouched; only audio is cleaned up."
-                         : "Only this folder is scanned, never its subfolders. Files with one compatible mono or stereo track are left alone.")
+                    if model.scanning {
+                        Text("Checking audio tracks…")
+                    } else if model.hasInputs {
+                        Text("Files with one compatible mono or stereo track are left alone.")
+                    } else {
+                        Text("Open a folder without its subfolders, or Command-click to select multiple files in Add Files.")
+                    }
                 } actions: {
-                    if !model.busy { Button("Choose Folder…", systemImage: "folder", action: model.chooseFolder)
-                            .buttonStyle(.glassProminent).controlSize(.large) }
+                    if !model.busy {
+                        GlassEffectContainer {
+                            HStack(spacing: 12) {
+                                Button("Open Folder", systemImage: "folder", action: model.chooseFolder)
+                                    .buttonStyle(.glassProminent)
+                                Button("Add Files", systemImage: "plus", action: model.chooseFiles)
+                                    .buttonStyle(.glass)
+                            }.controlSize(.large)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -41,23 +54,30 @@ struct ContentView: View {
                 .listStyle(.inset)
             }
             ProcessingLog(model: model)
-            if model.folder != nil || model.busy {
+            if model.hasInputs || model.busy || !model.status.isEmpty {
                 Divider()
                 footer
             }
         }
         .frame(minWidth: 920, minHeight: 610)
+        .contentShape(Rectangle())
+        .dropDestination(for: URL.self, isEnabled: !model.busy && model.tools != nil) { urls, _ in
+            model.addFiles(urls)
+        }
         .sheet(isPresented: $model.showInstallHelp, onDismiss: model.installationDismissed) {
             InstallationView(model: model)
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button("Open Another Folder…", systemImage: "folder", action: model.chooseFolder)
-                    .help("Open another video folder (O)")
+                Button("Open Folder…", systemImage: "folder", action: model.chooseFolder)
+                    .help("Open a folder as a new batch (O)")
+                    .disabled(model.busy)
+                Button("Add Files…", systemImage: "plus", action: model.chooseFiles)
+                    .help("Add video files to the current list")
                     .disabled(model.busy)
                 Button("Rescan", systemImage: "arrow.clockwise", action: model.scan)
-                    .help("Rescan this folder and clear the selection (R)")
-                    .disabled(model.busy || model.folder == nil || model.tools == nil)
+                    .help("Rescan the current list and clear the selection (R)")
+                    .disabled(model.busy || !model.hasInputs || model.tools == nil)
             }
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) {
@@ -79,11 +99,23 @@ struct ContentView: View {
                 Image(systemName: "folder.fill")
                     .font(.title).foregroundStyle(.tint).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(model.folder?.lastPathComponent ?? "")
-                        .font(.title2.weight(.semibold)).lineLimit(1).truncationMode(.middle)
-                    Text(model.folder?.path ?? "")
-                        .font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                        .truncationMode(.middle).textSelection(.enabled)
+                    Group {
+                        if let folder = model.folder, model.addedFiles.isEmpty {
+                            Text(folder.lastPathComponent)
+                        } else {
+                            Text("Video files")
+                        }
+                    }
+                    .font(.title2.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                    Group {
+                        if let folder = model.folder, model.addedFiles.isEmpty {
+                            Text(folder.path)
+                        } else {
+                            Text("Drop more files here or use Add Files.")
+                        }
+                    }
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    .truncationMode(.middle).textSelection(.enabled)
                 }
                 Spacer()
                 Label("Originals protected", systemImage: "lock.shield")
@@ -115,6 +147,10 @@ struct ContentView: View {
                         .font(.caption.monospaced().weight(.semibold)).fixedSize()
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(AudioPolicy.canCopy(row.candidate.selected) ? Color.green.opacity(0.13) : Color.orange.opacity(0.13), in: Capsule())
+                }
+                if !model.addedFiles.isEmpty {
+                    Text(row.candidate.url.deletingLastPathComponent().path)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
                 HStack(spacing: 8) {
                     Text("Keep audio").foregroundStyle(.secondary).accessibilityHidden(true)

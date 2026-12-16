@@ -26,6 +26,7 @@ public struct ToolPaths: Sendable {
 
 public struct ScanResult: Sendable {
     public var candidates: [MediaCandidate] = []
+    public fileprivate(set) var files: [URL] = []
     public var inspected = 0
     public var ready = 0
     public var warnings: [String] = []
@@ -47,14 +48,31 @@ public struct CleanupEngine: Sendable {
 
     public func scan(_ directory: URL, token: CancellationToken,
                      progress: @Sendable (String, Int, Int) -> Void = { _, _, _ in }) throws -> ScanResult {
-        let files = try FileManager.default.contentsOfDirectory(at: directory,
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [])
-            .filter { url in
-                guard AudioPolicy.videoExtensions.contains(url.pathExtension.lowercased()),
-                      let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
-                return values.isRegularFile == true && values.isSymbolicLink != true
-            }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        try scan(folder: directory, additionalFiles: [], token: token, progress: progress)
+    }
+
+    public func scan(folder: URL?, additionalFiles: [URL], excluding: Set<String> = [],
+                     token: CancellationToken,
+                     progress: @Sendable (String, Int, Int) -> Void = { _, _, _ in }) throws -> ScanResult {
+        var inputs: [URL] = []
+        if let folder {
+            inputs = try FileManager.default.contentsOfDirectory(at: folder,
+                includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [])
+                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        }
+        inputs += additionalFiles
+        var seen = excluding
+        var files: [URL] = []
+        for url in inputs {
+            try token.check()
+            guard url.isFileURL, AudioPolicy.videoExtensions.contains(url.pathExtension.lowercased()),
+                  seen.insert(url.standardizedFileURL.path).inserted,
+                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true else { continue }
+            files.append(url)
+        }
         var result = ScanResult()
+        result.files = files
         for (index, url) in files.enumerated() {
             try token.check()
             progress(url.lastPathComponent, index + 1, files.count)

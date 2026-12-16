@@ -48,10 +48,12 @@ struct SteFiApp: App {
         .defaultSize(width: 1080, height: 740)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Open Another Folder…", action: model.chooseFolder)
+                Button("Open Folder…", action: model.chooseFolder)
                     .keyboardShortcut("o", modifiers: []).disabled(model.busy)
+                Button("Add Files…", action: model.chooseFiles)
+                    .keyboardShortcut("o", modifiers: .command).disabled(model.busy)
                 Button("Rescan", action: model.scan)
-                    .keyboardShortcut("r", modifiers: []).disabled(model.busy || model.folder == nil || model.tools == nil)
+                    .keyboardShortcut("r", modifiers: []).disabled(model.busy || !model.hasInputs || model.tools == nil)
             }
         }
     }

@@ -145,3 +145,60 @@ func emptyScanFinishesBeforeIdleCallback() async throws {
     }
     #expect(model.rows.isEmpty)
 }
+
+@Test(.enabled(if: ToolPaths.discover() != nil))
+@MainActor func fileImportsAppendDeduplicateAndRescan() async throws {
+    let tools = try #require(ToolPaths.discover())
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let nested = root.appendingPathComponent("nested")
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let first = root.appendingPathComponent("film.mkv")
+    let second = nested.appendingPathComponent("film.mkv")
+    let third = nested.appendingPathComponent("another.mkv")
+    let result = try await Task.detached {
+        try ProcessRunner.run(tools.ffmpeg, ["-v", "error", "-f", "lavfi", "-i",
+            "anullsrc=r=48000:cl=5.1", "-t", "0.2", "-c:a", "ac3", first.path], token: CancellationToken())
+    }.value
+    try #require(result.status == 0)
+    try FileManager.default.copyItem(at: first, to: second)
+    try FileManager.default.copyItem(at: first, to: third)
+    let model = AppModel()
+    model.tools = tools
+    func waitForScan() async throws {
+        for _ in 0..<200 {
+            if !model.busy { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        model.stop()
+        Issue.record("Scan timed out")
+    }
+    #expect(!model.hasInputs)
+    model.addFiles([second, second, third, nested])
+    try await waitForScan()
+    #expect(model.rows.map(\.id) == [second.path, third.path])
+    model.selectAll(true)
+    model.addFiles([third, first])
+    try await waitForScan()
+    #expect(model.selected.count == 2)
+    #expect(model.inspected == 3)
+    #expect(model.rows.map(\.id) == [second.path, third.path, first.path])
+    model.scan()
+    try await waitForScan()
+    #expect(model.rows.count == 3)
+    #expect(model.selected.isEmpty)
+    let batch = AppModel()
+    batch.tools = tools
+    batch.folder = root
+    await withCheckedContinuation { continuation in
+        batch.onIdle = { continuation.resume() }
+        batch.scan()
+    }
+    #expect(batch.rows.map { $0.candidate.url.standardizedFileURL } == [first.standardizedFileURL])
+    await withCheckedContinuation { continuation in
+        batch.onIdle = { continuation.resume() }
+        batch.addFiles([first, second])
+    }
+    #expect(batch.rows.map { $0.candidate.url.standardizedFileURL } == [first.standardizedFileURL, second.standardizedFileURL])
+    #expect(batch.inspected == 2)
+}

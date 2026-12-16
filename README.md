@@ -6,10 +6,11 @@ invoke FFmpeg and ffprobe directly, without Docker, jq, or a shell command strin
 
 ## Use
 
-1. Open the app. If FFmpeg is installed, the folder picker appears automatically.
-   Otherwise an alert opens a step-by-step Homebrew installation guide.
-2. Pick a folder. Only its immediate regular video files are scanned; no recursion
-   and no following file symlinks.
+1. Open SteFi. The window opens without a folder picker.
+2. **Open Folder** (O) starts a new list from the immediate video files in a folder.
+   Subfolders and symbolic links are skipped. **Add Files** (⌘O) appends individual
+   videos from any folder. Command-click to select multiple files or drag files
+   from Finder into the window. Adding files preserves selections and skips duplicates.
 3. Files start unchecked, including after every rescan. Check the files you want
    to process, and review each audio track's language, codec, title and rate.
    Choose a different audio track when necessary. A warning highlights selections
@@ -19,8 +20,8 @@ invoke FFmpeg and ffprobe directly, without Docker, jq, or a shell command strin
    SteFi automatically creates the displayed `.st.mkv` output.
 5. Progress, safe cancellation, per-file failures, logs and Finder reveal are built in.
 
-Use **Rescan (R)** to scan the current folder again or **Open Another Folder (O)**
-to choose a different folder. R and O do not require the Command key.
+Use **Rescan (R)** to refresh the folder and individually added files.
+R and O do not require the Command key.
 
 The live statistics panel shows FFmpeg FPS, speed relative to real time, frames,
 processed media time / duration, elapsed time, estimated time remaining and output
