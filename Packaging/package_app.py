@@ -59,6 +59,10 @@ def main():
         info = plistlib.loads((contents / "Info.plist").read_bytes())
         if (info["CFBundleShortVersionString"], info["CFBundleVersion"], info["CFBundleName"]) != (version, str(build_number), "SteFi"):
             raise RuntimeError("Built app metadata differs from the requested release")
+        minimum = info["LSMinimumSystemVersion"]
+        architectures = run("lipo", "-archs", contents / "MacOS" / "SteFi", capture=True).strip()
+        if minimum != "26.0" or architectures != "arm64":
+            raise RuntimeError(f"Unexpected deployment target: macOS {minimum}, {architectures}")
         run("codesign", "--force", "--sign", "-", "--timestamp=none", app)
         run("codesign", "--verify", "--deep", "--strict", app)
         # Reject accidental external executable/library inclusion.
@@ -73,7 +77,7 @@ def main():
     (ROOT / "Config" / "Version.xcconfig").write_text(
         "// Internal version; the app name stays SteFi.\n"
         f"MARKETING_VERSION = {version}\nCURRENT_PROJECT_VERSION = {build_number}\n")
-    print(f"Ready: {final}\nVersion: {version} ({build_number})\nMinimum macOS: 14.0\nFFmpeg: external installation required")
+    print(f"Ready: {final}\nVersion: {version} ({build_number})\nMinimum macOS: {minimum} ({architectures})\nFFmpeg: external installation required")
 
 
 if __name__ == "__main__":
