@@ -38,7 +38,7 @@ public struct CleanupEngine: Sendable {
     public func probe(_ url: URL, token: CancellationToken) throws -> MediaProbe {
         let result = try ProcessRunner.run(tools.ffprobe, [
             "-v", "error", "-show_entries",
-            "stream=index,codec_type,codec_name,channels,sample_rate:stream_disposition=default:stream_tags=language,title:format=duration:chapter=id",
+            "stream=index,codec_type,codec_name,channels,sample_rate:stream_disposition=default,comment,original:stream_tags=language,title:format=duration:chapter=id",
             "-of", "json", url.path
         ], token: token)
         guard result.status == 0 else { throw CleanupError.message("Cannot read \(url.lastPathComponent): \(result.stderr)") }
@@ -64,6 +64,7 @@ public struct CleanupEngine: Sendable {
                 guard stamp == (try FileStamp.read(url)) else { throw CleanupError.message("File changed during scan: \(url.lastPathComponent)") }
                 result.inspected += 1
                 if p.audio.isEmpty { result.warnings.append("No audio: \(url.lastPathComponent)") }
+                else if p.programAudio.isEmpty { result.warnings.append("Only commentary tracks: \(url.lastPathComponent)") }
                 else if AudioPolicy.needsCleanup(p) { result.candidates.append(MediaCandidate(url: url, probe: p, stamp: stamp)) }
                 else { result.ready += 1 }
             } catch {
@@ -111,7 +112,7 @@ public struct CleanupEngine: Sendable {
     }
 
     public static func validate(_ output: MediaProbe, against candidate: MediaCandidate) throws {
-        guard output.audio.count == 1, let audio = output.audio.first, AudioPolicy.canCopy(audio) else {
+        guard output.audio.count == 1, let audio = output.audio.first, !audio.isCommentary, AudioPolicy.canCopy(audio) else {
             throw CleanupError.message("Validation failed: output must contain exactly one mono or suitable stereo stream.")
         }
         let original = candidate.selected
@@ -136,6 +137,9 @@ public struct CleanupEngine: Sendable {
                         phase: @escaping @Sendable (ProcessingPhase) -> Void = { _ in },
                         log: @escaping @Sendable (String) -> Void = { _ in }) throws -> URL {
         try token.check()
+        guard candidate.probe.programAudio.contains(where: { $0.index == candidate.selectedIndex }) else {
+            throw CleanupError.message("Select a non-commentary audio track.")
+        }
         guard !candidate.requiresMKV || allowMKV else { throw CleanupError.message("MKV output needs your approval.") }
         guard candidate.stamp == (try FileStamp.read(candidate.url)) else {
             throw CleanupError.message("Source changed since scanning. Please rescan before processing.")

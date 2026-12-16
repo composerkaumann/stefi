@@ -119,7 +119,7 @@ struct ContentView: View {
                         .background(AudioPolicy.canCopy(row.candidate.selected) ? Color.green.opacity(0.13) : Color.orange.opacity(0.13), in: Capsule())
                 }
                 Picker("Keep audio", selection: $model.rows[index].candidate.selectedIndex) {
-                    ForEach(row.candidate.probe.audio) { stream in Text(stream.label).tag(stream.index) }
+                    ForEach(row.candidate.probe.programAudio) { stream in Text(stream.label).tag(stream.index) }
                 }
                 .pickerStyle(.menu).disabled(model.busy || row.output != nil)
                 if row.candidate.warning {

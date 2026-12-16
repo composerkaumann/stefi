@@ -12,6 +12,12 @@ public struct MediaStream: Codable, Equatable, Sendable, Identifiable {
     public var id: Int { index }
     public var codec: String { codec_name?.lowercased() ?? "unknown" }
     public var isDefault: Bool { disposition?["default"] == 1 }
+    public var isCommentary: Bool {
+        if disposition?["comment"] == 1 { return true }
+        let name = title.lowercased()
+        return ["commentary", "commentaries", "kommentaar", "kommentar", "commentaire",
+                "comentario", "comentário", "commento", "комментар"].contains(where: name.contains)
+    }
     public var rate: Int { Int(sample_rate ?? "") ?? 0 }
     public var language: String { tag("language") ?? "und" }
     public var title: String { tag("title") ?? "" }
@@ -32,6 +38,7 @@ public struct MediaProbe: Codable, Equatable, Sendable {
     public struct FormatInfo: Codable, Equatable, Sendable { public var duration: String? }
     public struct Chapter: Codable, Equatable, Sendable { public var id: Int? }
     public var audio: [MediaStream] { streams.filter { $0.codec_type == "audio" } }
+    public var programAudio: [MediaStream] { audio.filter { !$0.isCommentary } }
     public var duration: Double { Double(format?.duration ?? "") ?? 0 }
 }
 
@@ -77,23 +84,11 @@ public enum AudioPolicy {
         !p.audio.isEmpty && !(p.audio.count == 1 && (p.audio[0].channels == 1 || canCopy(p.audio[0])))
     }
     public static func preferred(_ p: MediaProbe) -> MediaStream? {
-        let stereo = p.audio.filter { $0.channels == 2 && canCopy($0) }
-        if !stereo.isEmpty {
-            return stereo.sorted {
-                if $0.isDefault != $1.isDefault { return $0.isDefault }
-                return $0.index < $1.index
-            }.first
-        }
-        // Without suitable stereo, preserve mono instead of encoding surround.
-        let mono = p.audio.filter { $0.channels == 1 && canCopy($0) }
-        if !mono.isEmpty {
-            return mono.sorted {
-                if $0.isDefault != $1.isDefault { return $0.isDefault }
-                return $0.index < $1.index
-            }.first
-        }
-        return p.audio.sorted {
+        p.programAudio.sorted {
             if $0.isDefault != $1.isDefault { return $0.isDefault }
+            let lhsOriginal = $0.disposition?["original"] == 1
+            let rhsOriginal = $1.disposition?["original"] == 1
+            if lhsOriginal != rhsOriginal { return lhsOriginal }
             if $0.channels != $1.channels { return ($0.channels ?? 0) > ($1.channels ?? 0) }
             if $0.rate != $1.rate { return $0.rate > $1.rate }
             return $0.index < $1.index
@@ -106,7 +101,7 @@ public enum AudioPolicy {
         input.deletingPathExtension().appendingPathExtension("st").appendingPathExtension(mkv ? "mkv" : input.pathExtension)
     }
     public static func sourceWarning(probe: MediaProbe, chosen: MediaStream) -> Bool {
-        probe.audio.contains { $0.isDefault && $0.index != chosen.index }
+        probe.programAudio.contains { $0.isDefault && $0.index != chosen.index }
     }
 }
 
@@ -122,6 +117,6 @@ public struct MediaCandidate: Identifiable, Sendable {
     public var warning: Bool { AudioPolicy.sourceWarning(probe: probe, chosen: selected) }
     public init(url: URL, probe: MediaProbe, stamp: FileStamp) {
         self.url = url; self.probe = probe; self.stamp = stamp
-        self.selectedIndex = AudioPolicy.preferred(probe)!.index
+        self.selectedIndex = AudioPolicy.preferred(probe)?.index ?? -1
     }
 }

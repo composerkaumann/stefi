@@ -45,27 +45,6 @@ final class PolicyTests: XCTestCase {
         }
     }
 
-    func testMonoWinsOverDefaultSurroundAndIsCopiedUnchanged() {
-        for codec in ["aac", "flac", "ac3", "dts"] {
-            let c = candidate([stream(1, codec: "dts", channels: 6, isDefault: true), stream(2, codec: codec, channels: 1, rate: "44100")])
-            XCTAssertTrue(AudioPolicy.needsCleanup(c.probe))
-            XCTAssertEqual(c.selectedIndex, 2)
-            XCTAssertTrue(c.warning)
-            XCTAssertTrue(AudioPolicy.canCopy(c.selected))
-            let args = CleanupEngine.arguments(for: c, temporary: URL(fileURLWithPath: "/tmp/out.mkv"))
-            XCTAssertEqual(args[args.firstIndex(of: "-c")! + 1], "copy")
-            XCTAssertTrue(args.contains("0:2"))
-            XCTAssertFalse(args.contains("-ac:a:0"))
-            XCTAssertFalse(args.contains("-ar:a:0"))
-        }
-    }
-
-    func testSuitableStereoStillPreferredWhenMonoAlsoExists() {
-        let p = probe([stream(1, channels: 1, isDefault: true), stream(2), stream(3, codec: "ac3", channels: 6)])
-        XCTAssertTrue(AudioPolicy.needsCleanup(p))
-        XCTAssertEqual(AudioPolicy.preferred(p)?.index, 2)
-    }
-
     func testMultipleMonoTracksStillRequireCleanupWithStableDefaultSelection() {
         XCTAssertEqual(AudioPolicy.preferred(probe([stream(5, channels: 1), stream(3, channels: 1)]))?.index, 3)
         let p = probe([stream(1, channels: 1), stream(2, codec: "ac3", channels: 1, isDefault: true)])
@@ -74,7 +53,7 @@ final class PolicyTests: XCTestCase {
     }
 
     func testValidationDoesNotAcceptMonoBecomingStereoOrStereoBecomingMono() {
-        let mono = stream(1, codec: "ac3", channels: 1)
+        let mono = stream(1, codec: "ac3", channels: 1, isDefault: true)
         let c = candidate([mono, stream(2, codec: "dts", channels: 6)])
         XCTAssertNoThrow(try CleanupEngine.validate(probe([mono]), against: c))
         XCTAssertThrowsError(try CleanupEngine.validate(probe([stream(codec: "ac3")]), against: c))
@@ -89,25 +68,6 @@ final class PolicyTests: XCTestCase {
             XCTAssertTrue(AudioPolicy.needsCleanup(probe([s])), codec)
         }
         XCTAssertFalse(AudioPolicy.canCopy(stream(codec: "unknown")))
-    }
-
-    func testExistingAACWinsOverDefaultDTSAndShowsWarning() {
-        let p = probe([stream(1, codec: "dts", isDefault: true), stream(2)])
-        XCTAssertEqual(AudioPolicy.preferred(p)?.index, 2)
-        XCTAssertTrue(AudioPolicy.sourceWarning(probe: p, chosen: p.audio[1]))
-    }
-
-    func testItalianMonoAndEnglishStereoAreExplicitlyFlagged() {
-        var italian = stream(1, channels: 1, isDefault: true)
-        italian.tags = ["language": "ita"]
-        var english = stream(2); english.tags = ["language": "eng", "title": "Commentary"]
-        let c = candidate([italian, english])
-        XCTAssertTrue(c.warning)
-        XCTAssertEqual(c.selected.language, "eng")
-        XCTAssertTrue(c.selected.label.contains("Commentary"))
-        var override = c; override.selectedIndex = 1
-        XCTAssertFalse(override.warning)
-        XCTAssertTrue(AudioPolicy.canCopy(override.selected))
     }
 
     func testDefaultStereoPreferredAndTieBreakIsStable() {
@@ -210,4 +170,29 @@ private func shouldRetry(status: Int32, stderr: String) -> Bool {
     for _ in 0..<513 { policy.consume(line) }
     policy.consume("[vost#0:0/copy] Non-monotonic DTS; previous: 20, current: 10")
     #expect(!policy.shouldRetry(status: 1))
+}
+
+@Test func mainAudioWinsOverCommentaryAndCopyableAlternatives() {
+    let main = MediaStream(index: 1, codec_type: "audio", codec_name: "ac3", channels: 6,
+                           sample_rate: "48000", disposition: ["default": 1])
+    var other = MediaStream(index: 2, codec_type: "audio", codec_name: "aac", channels: 2,
+                            sample_rate: "48000")
+    func preferred(_ tracks: [MediaStream]) -> Int? {
+        AudioPolicy.preferred(MediaProbe(streams: tracks))?.index
+    }
+    #expect(preferred([other, main]) == 1)
+    other.disposition = ["default": 1, "comment": 1]
+    #expect(preferred([other]) == nil)
+    other.disposition = ["default": 1]
+    other.tags = ["title": "Director’s COMMENTARY"]
+    #expect(preferred([other]) == nil)
+    var mono = main
+    mono.channels = 1
+    mono.disposition = nil
+    #expect(preferred([other, mono]) == 1)
+    other.tags = nil
+    other.disposition = nil
+    #expect(preferred([other, mono]) == 2)
+    mono.disposition = ["default": 1]
+    #expect(preferred([other, mono]) == 1)
 }

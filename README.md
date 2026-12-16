@@ -40,9 +40,10 @@ were corrected. This changes container timing; it does not re-encode video or
 repair defects already present in the source picture data.
 
 Files containing exactly one mono audio stream are left untouched, regardless of
-codec, just like files with exactly one suitable stereo stream. When several tracks
-exist, suitable stereo is preferred; if none exists, an existing mono track is
-copied unchanged and surround/other audio is removed from the new file. A mono
+codec, just like files with exactly one suitable stereo stream. SteFi excludes tracks marked as commentary by disposition or recognized title.
+Files with only commentary are skipped and logged. Selection prefers the default
+track, then the original flag, channel count, sample rate and lowest stream index.
+Check the selection when track metadata is missing or incorrect. A mono
 Dolby/DTS track is preserved too. The UI labels this action COPY MONO. Existing
 language/default-track warnings still apply.
 

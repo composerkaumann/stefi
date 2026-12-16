@@ -1,3 +1,4 @@
+import Testing
 import XCTest
 import CryptoKit
 @testable import StereoCore
@@ -106,7 +107,7 @@ final class IntegrationTests: XCTestCase {
         }
     }
 
-    func testMonoAndSurroundKeepMonoBitForBitIncludingDolbyMono() throws {
+    func testDefaultMonoAndSurroundKeepMonoBitForBitIncludingDolbyMono() throws {
         let sub = root.appendingPathComponent("captions.srt")
         try "1\n00:00:00,000 --> 00:00:00,800\nMono preservation\n".write(to: sub, atomically: true, encoding: .utf8)
         for codec in ["aac", "ac3"] {
@@ -116,11 +117,11 @@ final class IntegrationTests: XCTestCase {
                          "-f", "lavfi", "-i", "anoisesrc=sample_rate=\(rate):duration=1", "-i", sub.path,
                          "-map", "0:v", "-map", "1:a", "-map", "1:a", "-map", "2:s",
                          "-c:v", "mpeg4", "-c:s", "srt", "-c:a:0", "ac3", "-ac:a:0", "6",
-                         "-c:a:1", codec, "-ac:a:1", "1", "-disposition:a:0", "default", "-disposition:a:1", "0", source.path])
+                         "-c:a:1", codec, "-ac:a:1", "1", "-disposition:a:0", "0", "-disposition:a:1", "default", source.path])
             let before = try digest(source)
             let c = try candidate(source)
             XCTAssertEqual(c.selected.index, 2)
-            XCTAssertTrue(c.warning)
+            XCTAssertFalse(c.warning)
             let output = try engine.convert(c, allowMKV: false, token: CancellationToken())
             let p = try engine.probe(output, token: CancellationToken())
             XCTAssertEqual(p.audio.count, 1)
@@ -176,7 +177,7 @@ final class IntegrationTests: XCTestCase {
                      "-f", "lavfi", "-i", "anoisesrc=sample_rate=48000:duration=1", "-i", sub.path, "-i", meta.path,
                      "-map", "0:v", "-map", "1:a", "-map", "1:a", "-map", "2:s", "-map", "2:s",
                      "-map_metadata", "3", "-map_chapters", "3", "-c:v", "mpeg4", "-c:a:0", "dca", "-strict", "-2",
-                     "-c:a:1", "aac", "-ac", "2", "-c:s", "srt", "-disposition:a:0", "default", "-disposition:a:1", "0",
+                     "-c:a:1", "aac", "-ac", "2", "-c:s", "srt", "-disposition:a:0", "0", "-disposition:a:1", "default",
                      "-attach", attachment.path, "-metadata:s:t:0", "mimetype=text/plain", source.path])
         let c = try candidate(source)
         XCTAssertEqual(c.selected.index, 2)
@@ -302,7 +303,7 @@ final class IntegrationTests: XCTestCase {
         let source = root.appendingPathComponent("two audio.mkv")
         _ = try run(["-v", "error", "-f", "lavfi", "-i", "color=size=64x64:rate=2:duration=1",
                      "-f", "lavfi", "-i", "anoisesrc=sample_rate=48000:duration=1", "-map", "0:v", "-map", "1:a", "-map", "1:a",
-                     "-c:v", "mpeg4", "-c:a:0", "ac3", "-ac:a:0", "6", "-c:a:1", "aac", "-ac:a:1", "2", source.path])
+                     "-c:v", "mpeg4", "-c:a:0", "ac3", "-ac:a:0", "6", "-c:a:1", "aac", "-ac:a:1", "2", "-disposition:a:1", "default", "-disposition:a:0", "0", source.path])
         let c = try candidate(source)
         let output = try retryEngine().convert(c, allowMKV: false, token: CancellationToken())
         XCTAssertEqual(c.selected.index, 2)
@@ -371,4 +372,33 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(try digest(source), originalHash)
         print("Full-file timestamp regression: duration \(p.duration), all copied video/subtitle hashes verified, original file unchanged")
     }
+}
+
+
+@Test(.enabled(if: ToolPaths.discover(custom: ProcessInfo.processInfo.environment["STEREO_TEST_TOOLS"]) != nil))
+func commentaryDefaultDoesNotReplaceDolbyProgram() throws {
+    let tools = try #require(ToolPaths.discover(custom: ProcessInfo.processInfo.environment["STEREO_TEST_TOOLS"]))
+    let engine = CleanupEngine(tools: tools)
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let token = CancellationToken()
+    let source = root.appendingPathComponent("film.mkv")
+    let result = try ProcessRunner.run(tools.ffmpeg, [
+        "-v", "error", "-f", "lavfi", "-i", "color=size=64x64:duration=1",
+        "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=1",
+        "-map", "0:v", "-map", "1:a", "-map", "1:a", "-c:v", "mpeg4",
+        "-c:a:0", "ac3", "-ac:a:0", "6", "-disposition:a:0", "0",
+        "-c:a:1", "aac", "-ac:a:1", "2", "-disposition:a:1", "default+comment",
+        source.path
+    ], token: token)
+    try #require(result.status == 0, Comment(rawValue: result.stderr))
+    let scan = try engine.scan(root, token: token)
+    let job = try #require(scan.candidates.first)
+    #expect(job.probe.programAudio.map(\.index) == [1])
+    #expect(job.selected.codec == "ac3")
+    let output = try engine.convert(job, allowMKV: false, token: token)
+    let probe = try engine.probe(output, token: token)
+    #expect(probe.audio.map(\.codec) == ["aac"])
+    #expect(probe.audio.first?.channels == 2)
 }
