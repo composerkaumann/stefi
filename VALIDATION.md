@@ -156,3 +156,13 @@ A local 2 GiB sparse zero-filled input peaked at 12.3 MiB with the new code.
 Two further 4 MiB buffer runs took 1.886 and 1.880 s. A 1 MiB variant took
 1.892 and 1.979 s at roughly 9.3 MiB. Retained the existing 4 MiB block size.
 The sparse input exercises file size and buffer reuse, not film decoding.
+
+## 1.0.9 (10) release check — 2026-12-16
+
+Xcode built successfully. 75 tests passed and three fixture-dependent tests
+were skipped. The two mounted SMB tests passed separately, as did both Python
+packaging tests. The full-length external timestamp fixture was unavailable.
+Release packaging verified arm64 only and macOS 26.0. The executable load
+command also reports macOS 26.0. The bundled icon matched the source and
+strict ad-hoc signature verification passed. This local build is not notarized.
+Playback on the target television and Infuse was not tested.

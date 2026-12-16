@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.9 (10) — 2026-12-16
+
+- Require macOS 26 on Apple Silicon. Update the toolbar, processing controls and progress display with SwiftUI Observation and Liquid Glass.
+- Exclude recognized commentary, prefer default program audio and convert Dolby and DTS mono to stereo AAC. Limit stereo peaks before encoding.
+- Reject premature input termination and shortened video streams when detectable. Track errors throughout timestamp processing.
+- Reduce memory use during verified SMB copies and report delayed write failures. An interrupted copy may leave a partial file at the logged path to protect concurrent replacements.
+
 ## 1.0.8
 
 - Remove the pre-processing confirmation dialog. Process Selected, Enter/Return
