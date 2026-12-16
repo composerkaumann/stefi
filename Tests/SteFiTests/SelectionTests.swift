@@ -1,3 +1,5 @@
+import Observation
+import Testing
 import XCTest
 import StereoCore
 @testable import SteFi
@@ -108,4 +110,38 @@ final class SelectionTests: XCTestCase {
         await MainActor.run { model.stop() }
         XCTFail("Scan timed out")
     }
+}
+
+@Test @MainActor
+func processingUpdatesDoNotInvalidateMovieRows() {
+    let model = AppModel()
+    withObservationTracking {
+        _ = model.rows
+        _ = model.selected
+    } onChange: {
+        Issue.record("An unrelated processing update invalidated the movie list")
+    }
+    model.statistics = ProcessingStats(frame: 42)
+    model.fraction = 0.5
+    model.appendLog("Progress")
+    #expect(model.logText == "Progress")
+}
+
+@Test @MainActor
+func emptyScanFinishesBeforeIdleCallback() async throws {
+    let model = AppModel()
+    model.tools = ToolPaths(directory: FileManager.default.temporaryDirectory)
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    model.folder = folder
+    await withCheckedContinuation { continuation in
+        model.onIdle = {
+            #expect(!model.busy)
+            #expect(!model.scanning)
+            continuation.resume()
+        }
+        model.scan()
+    }
+    #expect(model.rows.isEmpty)
 }

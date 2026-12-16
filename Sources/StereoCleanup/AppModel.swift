@@ -35,7 +35,6 @@ final class AppModel {
     var totalJobs = 0
     var jobStarted: Date?
     var jobFinished: Date?
-    var activeJobID: String?
     var lastJobOutcome = ""
     var tools: ToolPaths? = ToolPaths.discover(custom: UserDefaults.standard.string(forKey: "ToolDirectory"))
     @ObservationIgnored private var token: CancellationToken?
@@ -126,7 +125,7 @@ final class AppModel {
             return
         }
         rows = []; inspected = 0; alreadyReady = 0; fraction = 0; logText = ""; showLog = false
-        jobStarted = nil; jobFinished = nil; activeJobID = nil
+        jobStarted = nil; jobFinished = nil
         busy = true; scanning = true; cancelling = false
         status = "Scanning this folder only…"
         let cancellation = CancellationToken()
@@ -134,14 +133,20 @@ final class AppModel {
         let engine = CleanupEngine(tools: tools)
         activeTask = Task { [self] in
             do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    try engine.scan(folder, token: cancellation) { name, current, total in
-                        Task { @MainActor [weak self] in
-                            self?.status = "Scanning \(current)/\(total): \(name)"
-                            self?.fraction = Double(current) / Double(max(1, total))
-                        }
+                // Only the most recent scan position matters if the UI is busy.
+                let (updates, sender) = AsyncStream<(String, Int, Int)>.makeStream(bufferingPolicy: .bufferingNewest(1))
+                let worker = Task.detached(priority: .userInitiated) {
+                    defer { sender.finish() }
+                    return try engine.scan(folder, token: cancellation) { name, current, total in
+                        sender.yield((name, current, total))
                     }
-                }.value
+                }
+                for await (name, current, total) in updates {
+                    guard !cancellation.isCancelled else { continue }
+                    status = "Scanning \(current)/\(total): \(name)"
+                    fraction = Double(current) / Double(max(1, total))
+                }
+                let result = try await worker.value
                 rows = result.candidates.map { MovieRow(candidate: $0) }
                 inspected = result.inspected; alreadyReady = result.ready
                 status = "\(rows.count) need cleanup · \(alreadyReady) already have one mono / suitable stereo track"
@@ -182,36 +187,13 @@ final class AppModel {
                 status = "\(position + 1)/\(jobs.count) · \(job.url.lastPathComponent)"
                 currentNumber = position + 1; currentDuration = job.probe.duration
                 statistics = ProcessingStats(); processingPhase = .processing
-                activeJobID = job.id; jobStarted = Date(); jobFinished = nil
+                jobStarted = Date(); jobFinished = nil
                 lastJobOutcome = "Processing"
                 if let index = rows.firstIndex(where: { $0.id == job.id }) { rows[index].timestampsCorrected = false }
                 setState(job.id, "Processing…")
                 do {
-                    let output = try await Task.detached(priority: .userInitiated) {
-                        try engine.convert(job, allowMKV: true, token: cancellation,
-                            progress: { value in
-                                Task { @MainActor [weak self] in
-                                    guard self?.activeJobID == job.id else { return }
-                                    self?.fraction = (Double(position) + value) / Double(jobs.count)
-                                }
-                            }, statistics: { stats in
-                                Task { @MainActor [weak self] in
-                                    guard self?.activeJobID == job.id else { return }
-                                    self?.statistics = stats
-                                }
-                            }, phase: { phase in
-                                Task { @MainActor [weak self] in
-                                    guard self?.activeJobID == job.id else { return }
-                                    self?.processingPhase = phase
-                                    if phase == .repairingTimestamps,
-                                       let index = self?.rows.firstIndex(where: { $0.id == job.id }) {
-                                        self?.rows[index].timestampsCorrected = true
-                                    }
-                                }
-                            }, log: { text in
-                                Task { @MainActor [weak self] in self?.appendLog(text) }
-                            })
-                    }.value
+                    let output = try await convert(job, using: engine, token: cancellation,
+                                                   position: position, count: jobs.count)
                     if let index = rows.firstIndex(where: { $0.id == job.id }) {
                         rows[index].output = output; rows[index].state = "Created & verified"
                         rows[index].checked = false; rows[index].error = nil
@@ -234,10 +216,46 @@ final class AppModel {
         }
     }
 
+    private enum JobUpdate: Sendable {
+        case progress(Double)
+        case statistics(ProcessingStats)
+        case phase(ProcessingPhase)
+        case log(String)
+    }
+
+    private func convert(_ job: MediaCandidate, using engine: CleanupEngine, token: CancellationToken,
+                         position: Int, count: Int) async throws -> URL {
+        // Drain callbacks before applying the result, including when conversion throws.
+        let (updates, sender) = AsyncStream<JobUpdate>.makeStream()
+        let worker = Task.detached(priority: .userInitiated) {
+            defer { sender.finish() }
+            return try engine.convert(job, allowMKV: true, token: token,
+                progress: { sender.yield(.progress($0)) },
+                statistics: { sender.yield(.statistics($0)) },
+                phase: { sender.yield(.phase($0)) },
+                log: { sender.yield(.log($0)) })
+        }
+        for await update in updates {
+            switch update {
+            case .progress(let value):
+                fraction = (Double(position) + value) / Double(count)
+            case .statistics(let stats):
+                statistics = stats
+            case .phase(let phase):
+                processingPhase = phase
+                if phase == .repairingTimestamps, let index = rows.firstIndex(where: { $0.id == job.id }) {
+                    rows[index].timestampsCorrected = true
+                }
+            case .log(let text):
+                appendLog(text)
+            }
+        }
+        return try await worker.value
+    }
+
     func stop() { cancelling = true; status = "Stopping safely…"; token?.cancel() }
     private func finish() {
         if jobStarted != nil { jobFinished = Date() }
-        activeJobID = nil
         busy = false; scanning = false; cancelling = false; token = nil; activeTask = nil
         let action = onIdle; onIdle = nil; action?()
     }
