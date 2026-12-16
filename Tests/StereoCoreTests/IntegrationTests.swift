@@ -92,7 +92,7 @@ final class IntegrationTests: XCTestCase {
 
     func testSingleMonoFilesAreExcludedAndUntouched() throws {
         var originals: [(URL, String)] = []
-        for codec in ["aac", "ac3", "flac"] {
+        for codec in ["aac", "mp3", "flac"] {
             let source = try generate("Mono \(codec).mkv", codec: codec, channels: 1)
             originals.append((source, try digest(source)))
         }
@@ -107,7 +107,7 @@ final class IntegrationTests: XCTestCase {
         }
     }
 
-    func testDefaultMonoAndSurroundKeepMonoBitForBitIncludingDolbyMono() throws {
+    func testCompatibleDefaultMonoIsCopiedAndDolbyMonoIsEncoded() throws {
         let sub = root.appendingPathComponent("captions.srt")
         try "1\n00:00:00,000 --> 00:00:00,800\nMono preservation\n".write(to: sub, atomically: true, encoding: .utf8)
         for codec in ["aac", "ac3"] {
@@ -125,11 +125,13 @@ final class IntegrationTests: XCTestCase {
             let output = try engine.convert(c, allowMKV: false, token: CancellationToken())
             let p = try engine.probe(output, token: CancellationToken())
             XCTAssertEqual(p.audio.count, 1)
-            XCTAssertEqual(p.audio.first?.channels, 1)
-            XCTAssertEqual(p.audio.first?.codec, codec)
+            XCTAssertEqual(p.audio.first?.channels, codec == "ac3" ? 2 : 1)
+            XCTAssertEqual(p.audio.first?.codec, "aac")
             XCTAssertEqual(p.audio.first?.rate, rate)
             XCTAssertFalse(AudioPolicy.needsCleanup(p))
-            XCTAssertEqual(try packetHash(source, stream: "0:a:1"), try packetHash(output, stream: "0:a:0"))
+            if codec == "aac" {
+                XCTAssertEqual(try packetHash(source, stream: "0:a:1"), try packetHash(output, stream: "0:a:0"))
+            }
             XCTAssertEqual(try packetHash(source, stream: "0:v:0"), try packetHash(output, stream: "0:v:0"))
             XCTAssertEqual(try packetHash(source, stream: "0:s:0"), try packetHash(output, stream: "0:s:0"))
             XCTAssertEqual(try digest(source), before)

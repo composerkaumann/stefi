@@ -24,7 +24,7 @@ struct ContentView: View {
                           systemImage: model.scanning ? "waveform" : "waveform.circle")
                 } description: {
                     Text(model.folder == nil ? "Choose a folder. Videos and subtitles stay untouched; only audio is cleaned up."
-                         : "Only this folder is scanned, never its subfolders. Files with one mono or suitable stereo track are left alone.")
+                         : "Only this folder is scanned, never its subfolders. Files with one compatible mono or stereo track are left alone.")
                 } actions: {
                     if !model.busy { Button("Choose Folder…", action: model.chooseFolder) }
                 }

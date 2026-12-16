@@ -77,11 +77,10 @@ public enum AudioPolicy {
     ]
     public static func canCopy(_ s: MediaStream) -> Bool {
         guard s.codec_type == "audio", s.codec != "unknown" else { return false }
-        // Preserve mono even in Dolby/DTS; the exclusion applies to stereo.
-        return s.channels == 1 || (s.channels == 2 && !excluded.contains(s.codec))
+        return !excluded.contains(s.codec) && (s.channels == 1 || s.channels == 2)
     }
     public static func needsCleanup(_ p: MediaProbe) -> Bool {
-        !p.audio.isEmpty && !(p.audio.count == 1 && (p.audio[0].channels == 1 || canCopy(p.audio[0])))
+        !p.audio.isEmpty && !(p.audio.count == 1 && canCopy(p.audio[0]))
     }
     public static func preferred(_ p: MediaProbe) -> MediaStream? {
         p.programAudio.sorted {

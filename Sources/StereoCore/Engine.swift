@@ -113,7 +113,7 @@ public struct CleanupEngine: Sendable {
 
     public static func validate(_ output: MediaProbe, against candidate: MediaCandidate) throws {
         guard output.audio.count == 1, let audio = output.audio.first, !audio.isCommentary, AudioPolicy.canCopy(audio) else {
-            throw CleanupError.message("Validation failed: output must contain exactly one mono or suitable stereo stream.")
+            throw CleanupError.message("Validation failed: output must contain exactly one compatible mono or stereo stream.")
         }
         let original = candidate.selected
         let expected = AudioPolicy.canCopy(original) ? original.codec : "aac"

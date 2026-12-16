@@ -39,8 +39,8 @@ final class PolicyTests: XCTestCase {
         XCTAssertTrue(AudioPolicy.needsCleanup(probe([stream(channels: 6)])))
     }
 
-    func testSingleMonoIsExcludedRegardlessOfCodec() {
-        for codec in ["aac", "mp3", "flac", "pcm_s16le", "unknown"] + Array(AudioPolicy.excluded) {
+    func testOnlyCompatibleMonoIsReady() {
+        for codec in ["aac", "mp3", "flac", "pcm_s16le"] {
             XCTAssertFalse(AudioPolicy.needsCleanup(probe([stream(codec: codec, channels: 1)])), codec)
         }
     }
@@ -53,12 +53,12 @@ final class PolicyTests: XCTestCase {
     }
 
     func testValidationDoesNotAcceptMonoBecomingStereoOrStereoBecomingMono() {
-        let mono = stream(1, codec: "ac3", channels: 1, isDefault: true)
+        let mono = stream(1, codec: "flac", channels: 1, isDefault: true)
         let c = candidate([mono, stream(2, codec: "dts", channels: 6)])
         XCTAssertNoThrow(try CleanupEngine.validate(probe([mono]), against: c))
         XCTAssertThrowsError(try CleanupEngine.validate(probe([stream(codec: "ac3")]), against: c))
         XCTAssertThrowsError(try CleanupEngine.validate(probe([stream(channels: 1)]), against: candidate([stream(), stream(2)])))
-        XCTAssertThrowsError(try CleanupEngine.validate(probe([stream(codec: "ac3", channels: 1, rate: "44100")]), against: c))
+        XCTAssertThrowsError(try CleanupEngine.validate(probe([stream(codec: "flac", channels: 1, rate: "44100")]), against: c))
     }
 
     func testAllDolbyAndDTSVariantsMustBeConvertedEvenAtTwoChannels() {
@@ -195,4 +195,11 @@ private func shouldRetry(status: Int32, stderr: String) -> Bool {
     #expect(preferred([other, mono]) == 2)
     mono.disposition = ["default": 1]
     #expect(preferred([other, mono]) == 1)
+}
+
+@Test(arguments: Array(AudioPolicy.excluded) + ["unknown"])
+func incompatibleMonoNeedsConversion(_ codec: String) {
+    let mono = MediaStream(index: 1, codec_type: "audio", codec_name: codec, channels: 1, sample_rate: "48000")
+    #expect(!AudioPolicy.canCopy(mono))
+    #expect(AudioPolicy.needsCleanup(MediaProbe(streams: [mono])))
 }

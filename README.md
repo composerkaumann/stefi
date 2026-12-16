@@ -39,18 +39,15 @@ subtitles and any copied audio, the original audio sample rate, and media durati
 were corrected. This changes container timing; it does not re-encode video or
 repair defects already present in the source picture data.
 
-Files containing exactly one mono audio stream are left untouched, regardless of
-codec, just like files with exactly one suitable stereo stream. SteFi excludes tracks marked as commentary by disposition or recognized title.
+Files with one compatible mono or stereo track are left untouched.
+SteFi excludes tracks marked as commentary by disposition or recognized title.
 Files with only commentary are skipped and logged. Selection prefers the default
 track, then the original flag, channel count, sample rate and lowest stream index.
-Check the selection when track metadata is missing or incorrect. A mono
-Dolby/DTS track is preserved too. The UI labels this action COPY MONO. Existing
-language/default-track warnings still apply.
+Check the selection when track metadata is missing or incorrect.
 
-Exactly one audio stream remains in processed files. Suitable two-channel audio is copied; Dolby and
-DTS never qualify just because they report two channels. If no suitable stereo or
-mono track exists, only the selected
-audio is encoded as AAC 320 kb/s, at the exact source sample rate. Unknown or
+SteFi keeps one audio track. Compatible mono and stereo are copied unchanged.
+Dolby and DTS are converted even in mono. All tracks requiring conversion
+are encoded as stereo AAC at a target of 320 kb/s and the source sample rate. Unknown or
 unsupported rates fail safely. Video, subtitles, data, attachments and chapters
 are preserved when supported by the destination format. Unsupported stream/container
 combinations fail rather than silently dropping streams.
