@@ -2,6 +2,7 @@ import Foundation
 
 public enum ProcessingPhase: String, Sendable {
     case processing = "Processing"
+    case repairingTimestamps = "Correcting video timestamps"
     case verifying = "Verifying output"
     case publishing = "Saving verified output"
 }

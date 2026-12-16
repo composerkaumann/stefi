@@ -54,6 +54,52 @@ final class SelectionTests: XCTestCase {
         }
     }
 
+    func testSelectedAndAllStartImmediatelyIncludingMKVOutput() async throws {
+        guard let tools = ToolPaths.discover() else { throw XCTSkip("FFmpeg required for processing integration test") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("stefi-start-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let names = ["1 Movie.mkv", "2 Movie.webm"]
+        var sources: [URL] = []
+        var originals: [Data] = []
+        for name in names {
+            let source = root.appendingPathComponent(name)
+            let result = try ProcessRunner.run(tools.ffmpeg, ["-v", "error", "-n", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=5.1",
+                "-t", "0.2", "-c:a", name.hasSuffix("webm") ? "libopus" : "ac3", source.path], token: CancellationToken())
+            XCTAssertEqual(result.status, 0, result.stderr)
+            sources.append(source); originals.append(try Data(contentsOf: source))
+        }
+        let model = await MainActor.run { AppModel() }
+        await MainActor.run { model.folder = root; model.scan() }
+        try await waitUntilIdle(model)
+        await MainActor.run {
+            XCTAssertEqual(model.rows.count, 2)
+            model.rows[0].checked = true
+            model.run(all: false)
+            XCTAssertTrue(model.busy, "Process Selected starts directly without a confirmation panel")
+        }
+        try await waitUntilIdle(model)
+        let firstOutput = root.appendingPathComponent("1 Movie.st.mkv")
+        let firstBytes = try Data(contentsOf: firstOutput)
+        await MainActor.run {
+            XCTAssertNotNil(model.rows[0].output)
+            XCTAssertNil(model.rows[1].output, "Unselected files must not be processed by Process Selected")
+            XCTAssertTrue(model.selected.isEmpty)
+            XCTAssertTrue(model.rows[1].candidate.requiresMKV)
+            model.run(all: true)
+            XCTAssertTrue(model.busy, "Process All also starts directly, including automatic .st.mkv output")
+        }
+        try await waitUntilIdle(model)
+        await MainActor.run {
+            XCTAssertTrue(model.rows.allSatisfy { $0.output != nil && $0.error == nil })
+            model.run(all: false)
+            XCTAssertFalse(model.busy, "An empty selection still does nothing")
+        }
+        XCTAssertTrue(FileSafety.exists(root.appendingPathComponent("2 Movie.st.mkv")))
+        XCTAssertEqual(try Data(contentsOf: firstOutput), firstBytes, "Completed output is not processed again")
+        for (index, source) in sources.enumerated() { XCTAssertEqual(try Data(contentsOf: source), originals[index]) }
+    }
+
     private func waitUntilIdle(_ model: AppModel) async throws {
         for _ in 0..<100 {
             if await MainActor.run(body: { !model.busy }) { return }

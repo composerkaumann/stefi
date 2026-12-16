@@ -24,7 +24,7 @@ struct ContentView: View {
                           systemImage: model.scanning ? "waveform" : "waveform.circle")
                 } description: {
                     Text(model.folder == nil ? "Choose a folder. Videos and subtitles stay untouched; only audio is cleaned up."
-                         : "Only this folder is scanned, never its subfolders. Files with one suitable stereo track are left alone.")
+                         : "Only this folder is scanned, never its subfolders. Files with one mono or suitable stereo track are left alone.")
                 } actions: {
                     if !model.busy { Button("Choose Folder…", action: model.chooseFolder) }
                 }
@@ -95,7 +95,7 @@ struct ContentView: View {
             if !model.rows.isEmpty {
                 HStack(spacing: 18) {
                     Label("\(model.pending.count) need cleanup", systemImage: "film")
-                    Text("\(model.copyCount) copy stereo · \(model.pending.count - model.copyCount) encode AAC").foregroundStyle(.secondary)
+                    Text("\(model.copyCount) copy mono / stereo · \(model.pending.count - model.copyCount) encode AAC").foregroundStyle(.secondary)
                     Spacer()
                     Button("Select All") { model.selectAll(true) }.keyboardShortcut("a")
                     Button("Clear") { model.selectAll(false) }
@@ -113,7 +113,7 @@ struct ContentView: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(row.candidate.url.lastPathComponent).font(.headline).lineLimit(2).textSelection(.enabled)
                     Spacer()
-                    Text(AudioPolicy.canCopy(row.candidate.selected) ? "COPY STEREO" : "AAC 320k")
+                    Text(AudioPolicy.canCopy(row.candidate.selected) ? (row.candidate.selected.channels == 1 ? "COPY MONO" : "COPY STEREO") : "AAC 320k")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(AudioPolicy.canCopy(row.candidate.selected) ? Color.green.opacity(0.13) : Color.orange.opacity(0.13), in: Capsule())
@@ -126,9 +126,13 @@ struct ContentView: View {
                     Label("Not the original default audio — check language and title.", systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
                 }
+                if row.timestampsCorrected, row.output != nil {
+                    Label("Video timestamps corrected · Copied stream contents verified", systemImage: "clock.badge.checkmark")
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 HStack {
                     Text("→ \(row.candidate.outputURL.lastPathComponent)").lineLimit(1).truncationMode(.middle)
-                    if row.candidate.requiresMKV && row.output == nil { Text("MKV approval required").foregroundStyle(.orange) }
+                    if row.candidate.requiresMKV && row.output == nil { Text("MKV output").foregroundStyle(.secondary) }
                     Spacer()
                     if let output = row.output { Button("Show in Finder") { model.reveal(output) }.buttonStyle(.link) }
                     Text(row.state).foregroundStyle(row.error == nil ? Color.secondary : .red)

@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.0.8
+
+- Remove the pre-processing confirmation dialog. Process Selected, Enter/Return
+  and Process All start directly; existing inline track information remains available.
+- Automatically use the displayed .st.mkv output for containers that cannot hold AAC.
+
+## 1.0.7
+
+- Retry once when copied video fails specifically with non-monotonic DTS.
+- Allow FFmpeg's timestamp correction only on that retry; reject unrelated errors
+  and audio decode failures, and keep strict first-pass behavior for all files.
+- Verify complete copied video/subtitle/audio payload hashes and media duration
+  before publishing a timestamp-corrected output.
+- Show the timestamp-correction stage and a note on successfully corrected files.
+
+## 1.0.6
+
+- Fix final output publication on SMB shares that reject RENAME_EXCL.
+- Fall back to an exclusive hard link or exclusive file creation with SHA-256
+  verification, retaining no-overwrite protection for existing files and symlinks.
+- Keep verified temporary results if final publication fails; report their location.
+- Support safe cancellation during the copy fallback and log saving progress.
+
+## 1.0.5
+
+- Leave files with exactly one mono audio stream untouched, including Dolby mono.
+- If no suitable stereo exists, prefer copying existing mono over encoding surround.
+- Show COPY MONO for mono preservation, and include mono in the ready-file count.
+- Validate copied channel count as well as audio codec and sample rate.
+
 ## 1.0.4
 
 - Add a native SteFi.xcodeproj with a shared Run/Test scheme, app target, static

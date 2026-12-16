@@ -70,9 +70,11 @@ public struct CleanupEngine: Sendable {
         return result
     }
 
-    public static func arguments(for candidate: MediaCandidate, temporary: URL) -> [String] {
+    public static func arguments(for candidate: MediaCandidate, temporary: URL, repairTimestamps: Bool = false) -> [String] {
         let stream = candidate.selected
-        var args = ["-hide_banner", "-nostdin", "-n", "-xerror", "-progress", "pipe:1", "-stats_period", "0.5", "-nostats", "-i", candidate.url.path,
+        var args = ["-hide_banner", "-nostdin", "-n"]
+        args += repairTimestamps ? ["-loglevel", "level+info", "-max_error_rate", "0"] : ["-xerror"]
+        args += ["-progress", "pipe:1", "-stats_period", "0.5", "-nostats", "-i", candidate.url.path,
             "-map", "0:v?", "-map", "0:\(stream.index)", "-map", "0:s?", "-map", "0:d?", "-map", "0:t?",
             "-map_metadata", "0", "-map_chapters", "0"]
         if AudioPolicy.canCopy(stream) { args += ["-c", "copy"] }
@@ -84,14 +86,35 @@ public struct CleanupEngine: Sendable {
         return args
     }
 
+    /// Timestamp repair must not change compressed video/subtitle packets or
+    /// copied audio. Hash the complete mapped stream payloads, independent of PTS/DTS.
+    func verifyCopiedStreams(_ candidate: MediaCandidate, output: URL, token: CancellationToken) throws {
+        func hashes(_ url: URL, original: Bool) throws -> Data {
+            var args = ["-v", "error", "-nostdin", "-i", url.path, "-map", "0:v?", "-map", "0:s?"]
+            if AudioPolicy.canCopy(candidate.selected) {
+                args += ["-map", original ? "0:\(candidate.selected.index)" : "0:a:0"]
+            }
+            args += ["-c", "copy", "-f", "streamhash", "-hash", "sha256", "pipe:1"]
+            let result = try ProcessRunner.run(tools.ffmpeg, args, token: token)
+            guard result.status == 0, !result.stdout.isEmpty else {
+                throw CleanupError.message("Could not verify copied stream contents after timestamp correction.\n\(result.stderr.suffix(1500))")
+            }
+            return result.stdout
+        }
+        guard try hashes(candidate.url, original: true) == hashes(output, original: false) else {
+            throw CleanupError.message("Validation failed: copied video, subtitle or audio contents changed during timestamp correction.")
+        }
+    }
+
     public static func validate(_ output: MediaProbe, against candidate: MediaCandidate) throws {
         guard output.audio.count == 1, let audio = output.audio.first, AudioPolicy.canCopy(audio) else {
-            throw CleanupError.message("Validation failed: output must contain exactly one non-Dolby/non-DTS stereo stream.")
+            throw CleanupError.message("Validation failed: output must contain exactly one mono or suitable stereo stream.")
         }
         let original = candidate.selected
         let expected = AudioPolicy.canCopy(original) ? original.codec : "aac"
-        guard audio.codec == expected, audio.rate == original.rate else {
-            throw CleanupError.message("Validation failed: audio codec or sample rate changed unexpectedly.")
+        let expectedChannels = AudioPolicy.canCopy(original) ? original.channels : 2
+        guard audio.codec == expected, audio.rate == original.rate, audio.channels == expectedChannels else {
+            throw CleanupError.message("Validation failed: audio codec, channel count or sample rate changed unexpectedly.")
         }
         for type in ["video", "subtitle", "attachment", "data"] {
             let before = candidate.probe.streams.filter { $0.codec_type == type }.map(\.codec)
@@ -118,33 +141,72 @@ public struct CleanupEngine: Sendable {
         guard candidate.selected.rate > 0 else { throw CleanupError.message("Unknown source sample rate. No conversion performed.") }
         let scratch = candidate.url.deletingLastPathComponent().appendingPathComponent(".stereo-cleanup-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        // Only our uniquely created scratch directory is ever removed.
-        defer { try? FileManager.default.removeItem(at: scratch) }
-        let temporary = scratch.appendingPathComponent("output").appendingPathExtension(output.pathExtension)
+        // Keep a verified result if final publication fails, avoiding a costly
+        // re-encode after a disconnected share or another filesystem failure.
+        var keepVerifiedResult = false
+        defer { if !keepVerifiedResult { try? FileManager.default.removeItem(at: scratch) } }
+        var temporary = scratch.appendingPathComponent("output").appendingPathExtension(output.pathExtension)
         log("\n\(candidate.url.lastPathComponent)\nSource: \(candidate.selected.label)\nOutput: \(output.lastPathComponent)\n")
-        let parser = ProgressParser()
         phase(.processing)
-        let result = try ProcessRunner.run(tools.ffmpeg, Self.arguments(for: candidate, temporary: temporary), token: token,
-            onLine: { line in
-                if let stats = parser.consume(line) {
-                    statistics(stats)
-                    if let fraction = stats.fraction(duration: candidate.probe.duration) {
-                        progress(min(0.99, fraction))
+        func attempt(repairTimestamps: Bool, diagnostics: RetryDiagnostics? = nil) throws -> ProcessResult {
+            let parser = ProgressParser()
+            return try ProcessRunner.run(tools.ffmpeg, Self.arguments(for: candidate, temporary: temporary, repairTimestamps: repairTimestamps), token: token,
+                onLine: { line in
+                    if let stats = parser.consume(line) {
+                        statistics(stats)
+                        if let fraction = stats.fraction(duration: candidate.probe.duration) {
+                            progress(min(0.99, fraction))
+                        }
                     }
-                }
-            }, onErrorText: log)
+                }, onErrorLine: { diagnostics?.consume($0) }, onErrorText: log)
+        }
+        var result = try attempt(repairTimestamps: false)
+        var repairedTimestamps = false
+        if TimestampRepairPolicy.shouldRetry(status: result.status, stderr: result.stderr) {
+            try token.check()
+            guard candidate.stamp == (try FileStamp.read(candidate.url)) else {
+                throw CleanupError.message("Source changed before timestamp retry. Please rescan.")
+            }
+            // This is only our failed output inside a uniquely created scratch folder.
+            if FileSafety.exists(temporary) { try FileManager.default.removeItem(at: temporary) }
+            temporary = scratch.appendingPathComponent("output-timestamp-retry").appendingPathExtension(output.pathExtension)
+            log("\nRetrying once with video timestamp correction. Video and subtitles are still copied; decoded audio errors remain fatal.\n")
+            phase(.repairingTimestamps)
+            statistics(ProcessingStats()); progress(0)
+            let diagnostics = RetryDiagnostics()
+            result = try attempt(repairTimestamps: true, diagnostics: diagnostics)
+            if let errors = diagnostics.errorSummary {
+                throw CleanupError.message("Timestamp retry encountered another processing error.\n\(errors)")
+            }
+            repairedTimestamps = true
+        }
         guard result.status == 0 else { throw CleanupError.message("FFmpeg failed (\(result.status)).\n\(result.stderr.suffix(2500))") }
         try token.check()
         phase(.verifying)
         log("Checking audio, sample rate, copied streams and chapters…\n")
         let verified = try probe(temporary, token: token)
         try Self.validate(verified, against: candidate)
+        if repairedTimestamps {
+            if candidate.probe.duration > 0, verified.duration > 0,
+               abs(candidate.probe.duration - verified.duration) > 1 {
+                throw CleanupError.message("Validation failed: media duration changed by more than one second during timestamp correction.")
+            }
+            log("Checking complete copied video/subtitle contents after timestamp correction…\n")
+            try verifyCopiedStreams(candidate, output: temporary, token: token)
+            log("Video timestamps corrected; copied stream contents match the source.\n")
+        }
         guard candidate.stamp == (try FileStamp.read(candidate.url)) else {
             throw CleanupError.message("Source changed while processing. Output was not published.")
         }
         try token.check()
         phase(.publishing)
-        try FileSafety.publish(temporary, to: output)
+        do {
+            try FileSafety.publish(temporary, to: output, token: token, log: log)
+        } catch {
+            try token.check()
+            keepVerifiedResult = true
+            throw CleanupError.message("\(error.localizedDescription)\nCompleted and verified file kept at: \(temporary.path)")
+        }
         progress(1)
         log("Verified and created: \(output.lastPathComponent)\n")
         return output

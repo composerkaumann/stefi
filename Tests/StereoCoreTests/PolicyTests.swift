@@ -34,7 +34,51 @@ final class PolicyTests: XCTestCase {
     func testAlreadyCleanAndNoAudioAreExcluded() {
         XCTAssertFalse(AudioPolicy.needsCleanup(probe([stream()])))
         XCTAssertFalse(AudioPolicy.needsCleanup(probe([])))
-        XCTAssertTrue(AudioPolicy.needsCleanup(probe([stream(channels: 1)])))
+        XCTAssertFalse(AudioPolicy.needsCleanup(probe([stream(channels: 1)])))
+        XCTAssertTrue(AudioPolicy.needsCleanup(probe([stream(channels: 6)])))
+    }
+
+    func testSingleMonoIsExcludedRegardlessOfCodec() {
+        for codec in ["aac", "mp3", "flac", "pcm_s16le", "unknown"] + Array(AudioPolicy.excluded) {
+            XCTAssertFalse(AudioPolicy.needsCleanup(probe([stream(codec: codec, channels: 1)])), codec)
+        }
+    }
+
+    func testMonoWinsOverDefaultSurroundAndIsCopiedUnchanged() {
+        for codec in ["aac", "flac", "ac3", "dts"] {
+            let c = candidate([stream(1, codec: "dts", channels: 6, isDefault: true), stream(2, codec: codec, channels: 1, rate: "44100")])
+            XCTAssertTrue(AudioPolicy.needsCleanup(c.probe))
+            XCTAssertEqual(c.selectedIndex, 2)
+            XCTAssertTrue(c.warning)
+            XCTAssertTrue(AudioPolicy.canCopy(c.selected))
+            let args = CleanupEngine.arguments(for: c, temporary: URL(fileURLWithPath: "/tmp/out.mkv"))
+            XCTAssertEqual(args[args.firstIndex(of: "-c")! + 1], "copy")
+            XCTAssertTrue(args.contains("0:2"))
+            XCTAssertFalse(args.contains("-ac:a:0"))
+            XCTAssertFalse(args.contains("-ar:a:0"))
+        }
+    }
+
+    func testSuitableStereoStillPreferredWhenMonoAlsoExists() {
+        let p = probe([stream(1, channels: 1, isDefault: true), stream(2), stream(3, codec: "ac3", channels: 6)])
+        XCTAssertTrue(AudioPolicy.needsCleanup(p))
+        XCTAssertEqual(AudioPolicy.preferred(p)?.index, 2)
+    }
+
+    func testMultipleMonoTracksStillRequireCleanupWithStableDefaultSelection() {
+        XCTAssertEqual(AudioPolicy.preferred(probe([stream(5, channels: 1), stream(3, channels: 1)]))?.index, 3)
+        let p = probe([stream(1, channels: 1), stream(2, codec: "ac3", channels: 1, isDefault: true)])
+        XCTAssertTrue(AudioPolicy.needsCleanup(p))
+        XCTAssertEqual(AudioPolicy.preferred(p)?.index, 2)
+    }
+
+    func testValidationDoesNotAcceptMonoBecomingStereoOrStereoBecomingMono() {
+        let mono = stream(1, codec: "ac3", channels: 1)
+        let c = candidate([mono, stream(2, codec: "dts", channels: 6)])
+        XCTAssertNoThrow(try CleanupEngine.validate(probe([mono]), against: c))
+        XCTAssertThrowsError(try CleanupEngine.validate(probe([stream(codec: "ac3")]), against: c))
+        XCTAssertThrowsError(try CleanupEngine.validate(probe([stream(channels: 1)]), against: candidate([stream(), stream(2)])))
+        XCTAssertThrowsError(try CleanupEngine.validate(probe([stream(codec: "ac3", channels: 1, rate: "44100")]), against: c))
     }
 
     func testAllDolbyAndDTSVariantsMustBeConvertedEvenAtTwoChannels() {
@@ -62,7 +106,7 @@ final class PolicyTests: XCTestCase {
         XCTAssertTrue(c.selected.label.contains("Commentary"))
         var override = c; override.selectedIndex = 1
         XCTAssertFalse(override.warning)
-        XCTAssertFalse(AudioPolicy.canCopy(override.selected))
+        XCTAssertTrue(AudioPolicy.canCopy(override.selected))
     }
 
     func testDefaultStereoPreferredAndTieBreakIsStable() {
@@ -99,6 +143,44 @@ final class PolicyTests: XCTestCase {
         let copy = CleanupEngine.arguments(for: candidate([stream(), stream(2)]), temporary: URL(fileURLWithPath: "/tmp/out.mkv"))
         XCTAssertFalse(copy.contains("-ar:a:0"))
         XCTAssertEqual(copy[copy.firstIndex(of: "-c")! + 1], "copy")
+    }
+
+    func testTimestampRetryIsLimitedToCopiedVideoDTSErrors() {
+        let video = "[vost#0:0/copy @ 0x123] Non-monotonic DTS; previous: 1180, current: 1120; Error submitting a packet to the muxer: Invalid argument"
+        XCTAssertTrue(TimestampRepairPolicy.shouldRetry(status: 234, stderr: video))
+        XCTAssertFalse(TimestampRepairPolicy.shouldRetry(status: 0, stderr: video))
+        XCTAssertFalse(TimestampRepairPolicy.shouldRetry(status: 234, stderr: video.replacingOccurrences(of: "vost#", with: "aost#")))
+        XCTAssertFalse(TimestampRepairPolicy.shouldRetry(status: 234, stderr: "Error muxing a packet: Invalid argument"))
+        for unrelated in ["Error decoding audio", "Permission denied", "No space left on device", "Input/output error"] {
+            XCTAssertFalse(TimestampRepairPolicy.shouldRetry(status: 234, stderr: video + "\n" + unrelated))
+        }
+    }
+
+    func testTimestampRetryKeepsStreamMappingAndRejectsDecodedAudioErrors() {
+        let c = candidate([stream(codec: "ac3", channels: 6, rate: "44100")])
+        let args = CleanupEngine.arguments(for: c, temporary: URL(fileURLWithPath: "/tmp/out.mkv"), repairTimestamps: true)
+        XCTAssertFalse(args.contains("-xerror"))
+        XCTAssertEqual(args[args.firstIndex(of: "-max_error_rate")! + 1], "0")
+        XCTAssertEqual(args[args.firstIndex(of: "-loglevel")! + 1], "level+info")
+        XCTAssertEqual(args[args.firstIndex(of: "-c:v")! + 1], "copy")
+        XCTAssertEqual(args[args.firstIndex(of: "-c:s")! + 1], "copy")
+        XCTAssertEqual(args[args.firstIndex(of: "-ar:a:0")! + 1], "44100")
+        XCTAssertTrue(args.contains("-n"))
+        XCTAssertFalse(args.contains("-r"))
+        XCTAssertFalse(args.contains("discardcorrupt"))
+    }
+
+    func testRetryDiagnosticsDistinguishProbeMessagesFromProcessingErrors() {
+        let diagnostics = RetryDiagnostics()
+        diagnostics.consume("[h264 @ 0x123] [error] mmco: unref short failure")
+        XCTAssertNil(diagnostics.errorSummary)
+        diagnostics.consume("[info] Stream mapping:")
+        diagnostics.consume("[vost#0:0/copy @ 0x123] [warning] Non-monotonic DTS; changing to 1180")
+        XCTAssertNil(diagnostics.errorSummary)
+        diagnostics.consume("[aost#0:1/aac @ 0x123] [warning] Non-monotonic DTS; changing to 1180")
+        XCTAssertTrue(diagnostics.errorSummary?.contains("aost#") == true)
+        diagnostics.consume("[aist#0:1/ac3 @ 0x123] [error] Error decoding audio")
+        XCTAssertTrue(diagnostics.errorSummary?.contains("Error decoding audio") == true)
     }
 
     func testValidationRejectsWrongAudioOrDroppedStreams() throws {

@@ -30,7 +30,7 @@ struct ProcessingView: View {
                         .help("FFmpeg's processing frames per second, not the movie's frame rate. Stream copy may report zero or no FPS.")
                     metric("Speed", value: positive(stats.speed, suffix: "×"), note: "relative to real time")
                     metric("Elapsed", value: time(max(0, elapsed)), note: "this file")
-                    metric("Remaining", value: finished ? "00:00" : (model.busy && model.processingPhase == .processing ? time(stats.remaining(duration: model.currentDuration)) : "—"),
+                    metric("Remaining", value: finished ? "00:00" : (model.busy && [.processing, .repairingTimestamps].contains(model.processingPhase) ? time(stats.remaining(duration: model.currentDuration)) : "—"),
                            note: "estimate · this file")
                         .help("Based on remaining media duration and FFmpeg's current speed. Final verification may take additional time.")
                     metric("Output size", value: stats.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—",

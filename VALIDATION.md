@@ -1,5 +1,64 @@
 # SteFi verification
 
+## 1.0.8 (build 9) — direct processing
+
+- Removed the pre-processing NSAlert from AppModel.run. Selected/all processing
+  starts directly, including outputs requiring automatic .st.mkv containers.
+- Hosted integration test processed the selected MKV, left the unselected WebM
+  alone, then processed the remaining WebM through Process All without a prompt.
+  Empty selection stayed idle; original bytes and the completed output were unchanged.
+- Xcode tests: 53 passed, 3 opt-in tests skipped, 0 failures.
+- Xcode Release build succeeded with the stable SteFi.app name.
+
+## 1.0.7 (build 8) — copied-video timestamp recovery
+
+- Full-file regression used a private copy of the reported Ludwig episode. Strict
+  processing failed with the reported copied-video DTS error; the single retry
+  completed in the production engine. Output duration: 3548.621 seconds.
+- The complete copied H.264 video and DVB subtitle payload hashes matched the
+  source. Output audio: exactly one AAC stereo track at the source 48000 Hz.
+  SHA-256 of both the original user file and the test input stayed unchanged.
+- Swift test run: 53 passed, 2 opt-in SMB tests skipped, 0 failures. The full-file
+  test took about 152 seconds and removed its private test artifacts afterwards.
+- Final Xcode tests: 52 passed, 3 opt-in tests skipped, 0 failures. These include
+  narrow retry classification, rejection of other errors and non-video timestamp
+  corrections, cancellation, copied-audio preservation and changed-payload rejection.
+- Xcode Release build and strict signature verification passed. Installed
+  /Applications/SteFi.app is 1.0.7 / build 8; previous app retained under
+  /Applications/.SteFi-backups/. The installed executable matches the Release artifact.
+
+## 1.0.6 (build 7) — SMB publication fix
+
+- Reproduced the original failure on the mounted Synology SMB share: the exclusive
+  rename operation returned ENOTSUP (45). Automatic publication selected exclusive
+  creation plus SHA-256 verification and succeeded on that same share.
+- 45 Swift tests passed, 0 failures, 0 skips, with STEFI_SMB_TEST_ROOT enabled.
+- Actual SMB tests: binary output matches source, existing output remains unchanged,
+  cancellation removes its own partial copy, and the verified source remains intact.
+- Real generated DTS stereo video processed directly on SMB: AAC stereo at the
+  original 44100 Hz, source file hash unchanged, video packet hash unchanged.
+- Deterministic fallback tests cover unsupported rename/link, short writes,
+  disk/write errors, corruption, cancellation, competing writers and dangling symlinks.
+- Failed final publication retains the completed verified scratch result and reports
+  its path. No local media staging is used. All SMB test artifacts were confined to
+  uniquely created test directories and removed afterwards.
+- Xcode Release build and strict code-signature verification passed. Installed
+  /Applications/SteFi.app is 1.0.6 / build 7, with the prior app retained in
+  /Applications/.SteFi-backups/. The running app was not terminated automatically.
+
+## 1.0.5 (build 6) — mono preservation
+
+- Xcode Debug tests: 32 passed, 0 failed, 0 skipped.
+- Single AAC, AC3 and FLAC mono files are absent from the processing list; source
+  file hashes remain identical and no .st outputs are created during scanning.
+- Mono + default surround: existing AAC mono (44100 Hz) and AC3 mono (48000 Hz)
+  are selected and copied, leaving exactly one mono track in the .st output.
+- Copied mono audio, video and subtitle packet hashes match their source streams;
+  original file hashes remain identical. The resulting mono files need no cleanup.
+- Suitable stereo remains preferred when mono is also present. Two-channel DTS
+  and Dolby still require encoding. Mono/stereo channel changes fail validation.
+- Release built as dist/SteFi.app; internal version 1.0.5 / build 6.
+
 ## 1.0.4 (build 5) — Xcode project
 
 - SteFi.xcodeproj recognized by Xcode with SteFi, StereoCore, StereoCoreTests

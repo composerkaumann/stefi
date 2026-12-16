@@ -47,6 +47,7 @@ public enum ProcessRunner {
     /// including on cancellation, so FFmpeg cannot deadlock on a full stderr pipe.
     public static func run(_ executable: URL, _ arguments: [String], token: CancellationToken,
                            onLine: (@Sendable (String) -> Void)? = nil,
+                           onErrorLine: (@Sendable (String) -> Void)? = nil,
                            onErrorText: (@Sendable (String) -> Void)? = nil) throws -> ProcessResult {
         let p = Process()
         p.executableURL = executable
@@ -69,17 +70,18 @@ public enum ProcessRunner {
                     capture.append(data)
                     let limit = isOutput ? 16 * 1024 * 1024 : 512 * 1024
                     if capture.count > limit { capture.removeFirst(capture.count - limit) }
-                    if isOutput, let onLine {
+                    if let onLine = isOutput ? onLine : onErrorLine {
                         pending.append(data)
                         while let end = pending.firstIndex(of: 10) {
                             onLine(String(decoding: pending[..<end], as: UTF8.self))
                             pending.removeSubrange(...end)
                         }
-                    } else if !isOutput {
+                    }
+                    if !isOutput {
                         onErrorText?(String(decoding: data, as: UTF8.self))
                     }
                 }
-                if isOutput, !pending.isEmpty { onLine?(String(decoding: pending, as: UTF8.self)) }
+                if !pending.isEmpty { (isOutput ? onLine : onErrorLine)?(String(decoding: pending, as: UTF8.self)) }
                 box.set(capture)
             }
         }

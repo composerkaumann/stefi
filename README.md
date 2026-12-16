@@ -14,8 +14,9 @@ invoke FFmpeg and ffprobe directly, without Docker, jq, or a shell command strin
    to process, and review each audio track's language, codec, title and rate.
    Choose a different audio track when necessary. A warning highlights selections
    that differ from the source default (e.g. Italian mono versus English stereo).
-4. Process Selected (`Enter` / `Return`), or Process All (keyboard `0`). The confirmation explicitly
-   asks for approval when WebM/Ogg needs an `.st.mkv` output.
+4. Process Selected (`Enter` / `Return`), or Process All (keyboard `0`). Processing
+   starts immediately, without a confirmation dialog. For WebM/Ogg requiring AAC,
+   SteFi automatically creates the displayed `.st.mkv` output.
 5. Progress, safe cancellation, per-file failures, logs and Finder reveal are built in.
 
 Use **Rescan (R)** to scan the current folder again or **Open Another Folder (O)**
@@ -29,21 +30,48 @@ FPS is processing throughput, not the video's original frame rate; missing or ze
 FPS is shown as a dash. ETA is an estimate for the current file, excluding final
 verification. Unknown durations/speeds do not produce invented percentages or ETAs.
 
-Exactly one audio stream remains. Suitable two-channel audio is copied; Dolby and
-DTS never qualify just because they report two channels. Otherwise only the selected
+If strict processing fails specifically because copied video has non-monotonic
+DTS, SteFi retries once with FFmpeg's normal timestamp correction. Video and
+subtitles are still copied, and audio decode errors/other processing errors still
+fail the job. The retry verifies the complete SHA-256 hashes of copied video,
+subtitles and any copied audio, the original audio sample rate, and media duration
+(within one second) before saving. A completed row shows that video timestamps
+were corrected. This changes container timing; it does not re-encode video or
+repair defects already present in the source picture data.
+
+Files containing exactly one mono audio stream are left untouched, regardless of
+codec, just like files with exactly one suitable stereo stream. When several tracks
+exist, suitable stereo is preferred; if none exists, an existing mono track is
+copied unchanged and surround/other audio is removed from the new file. A mono
+Dolby/DTS track is preserved too. The UI labels this action COPY MONO. Existing
+language/default-track warnings still apply.
+
+Exactly one audio stream remains in processed files. Suitable two-channel audio is copied; Dolby and
+DTS never qualify just because they report two channels. If no suitable stereo or
+mono track exists, only the selected
 audio is encoded as AAC 320 kb/s, at the exact source sample rate. Unknown or
 unsupported rates fail safely. Video, subtitles, data, attachments and chapters
 are preserved when supported by the destination format. Unsupported stream/container
 combinations fail rather than silently dropping streams.
 
 The app never modifies source files, removes existing outputs, or silently changes
-the source language. Default selection follows the original script; always review
+the source language. Always review
 the track label before processing. Language/content cannot be inferred perfectly.
 
 New files are `name.st.ext`. Conversion happens in a unique private scratch folder
-beside the source. Output is probed and checked before atomic exclusive publication
-with macOS `renamex_np(RENAME_EXCL)`. A concurrently created output or dangling
-symlink is never overwritten. Failed/cancelled temporary outputs are discarded.
+beside the source. Output is probed and checked before publication. On local
+filesystems the app uses `renamex_np(RENAME_EXCL)`. If a filesystem such as SMB
+does not support this, it tries an exclusive hard link, then exclusive file creation
+(`O_CREAT|O_EXCL`) with bounded streaming and SHA-256 read-back verification.
+All methods refuse an existing destination, including dangling symlinks and files
+created by another writer during publication. No media needs to be copied to the
+Mac's local disk. The copy fallback uses additional network I/O and space on the
+share, and its final filename is visible while being written. Stop/cancellation
+removes its own partial output. Saving progress appears in the processing log.
+
+If publication fails after validation, the completed file is retained in its
+private scratch folder on the share and its exact path is shown in the error/log.
+Other failed or cancelled temporary outputs are discarded.
 
 The app build is Apple Silicon and targets macOS 14 or newer. Your separately
 installed FFmpeg must support your macOS version. FFmpeg is NOT bundled; Docker
@@ -129,8 +157,18 @@ Xcode is ready to use without running this generator first.
 
 Tests include DTS stereo, default-track warnings, sample rates, literal filenames,
 non-recursive scanning, stream-copy hashes, multiple subtitles, attachments,
-chapters, cancellation cleanup, MKV consent, source changes and output collisions.
+chapters, cancellation cleanup, MKV output, source changes and output collisions.
 Set `STEREO_TEST_TOOLS=/path/to/tools` to test a different installed FFmpeg.
+
+To exercise the actual network-save paths, set `STEFI_SMB_TEST_ROOT` to an already
+mounted SMB directory when running `swift test`. The two opt-in share tests create
+and remove only uniquely named test directories inside that location, checking
+publication, collisions, cancellation, hashes and real-media conversion. Without
+this variable those tests are skipped; deterministic fallback tests still run locally.
+
+`STEFI_TIMESTAMP_TEST_SOURCE=/path/to/problem-file.mkv` enables a full-file
+timestamp regression test on a private temporary copy. It verifies that the retry
+was used, copied stream hashes match, and the original file hash is unchanged.
 
 Media processing continues with other selected files after a failure. The active
 conversion prevents automatic idle system sleep, but lid closure or manual sleep

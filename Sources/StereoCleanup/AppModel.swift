@@ -8,6 +8,7 @@ struct MovieRow: Identifiable {
     var state = "Ready"
     var error: String?
     var output: URL?
+    var timestampsCorrected = false
     var id: String { candidate.id }
 }
 
@@ -138,7 +139,7 @@ final class AppModel: ObservableObject {
                 }.value
                 rows = result.candidates.map { MovieRow(candidate: $0) }
                 inspected = result.inspected; alreadyReady = result.ready
-                status = "\(rows.count) need cleanup · \(alreadyReady) already have one suitable stereo track"
+                status = "\(rows.count) need cleanup · \(alreadyReady) already have one mono / suitable stereo track"
                 if !result.warnings.isEmpty {
                     appendLog(result.warnings.joined(separator: "\n") + "\n")
                     status += " · \(result.warnings.count) unreadable / no-audio files (see log)"
@@ -160,23 +161,6 @@ final class AppModel: ObservableObject {
         guard !busy, let tools else { return }
         let jobs = (all ? pending : selected).map(\.candidate)
         guard !jobs.isEmpty else { return }
-        let mkv = jobs.filter(\.requiresMKV)
-        let warnings = jobs.filter(\.warning)
-        var message = "Each output will contain exactly one audio track. All other audio tracks are removed from the NEW file only. Originals and existing outputs are never overwritten."
-        if !warnings.isEmpty {
-            message += "\n\nCHECK THE AUDIO LANGUAGE: \(warnings.count) selection(s) differ from the source's default audio track:\n"
-            message += warnings.prefix(6).map { "• \($0.url.lastPathComponent): \($0.selected.label)" }.joined(separator: "\n")
-        }
-        if !mkv.isEmpty {
-            message += "\n\nAAC cannot be stored in these original containers. Start approves .st.mkv instead for:\n"
-            message += mkv.prefix(6).map { "• \($0.url.lastPathComponent) → \($0.outputURL.lastPathComponent)" }.joined(separator: "\n")
-        }
-        let panel = NSAlert()
-        panel.messageText = "Process \(jobs.count) video\(jobs.count == 1 ? "" : "s")?"
-        panel.informativeText = message
-        panel.alertStyle = (!warnings.isEmpty || !mkv.isEmpty) ? .warning : .informational
-        panel.addButton(withTitle: "Start"); panel.addButton(withTitle: "Cancel")
-        guard panel.runModal() == .alertFirstButtonReturn else { return }
         let cancellation = CancellationToken(), engine = CleanupEngine(tools: tools)
         token = cancellation; busy = true; scanning = false; cancelling = false; fraction = 0
         totalJobs = jobs.count
@@ -193,6 +177,7 @@ final class AppModel: ObservableObject {
                 statistics = ProcessingStats(); processingPhase = .processing
                 activeJobID = job.id; jobStarted = Date(); jobFinished = nil
                 lastJobOutcome = "Processing"
+                if let index = rows.firstIndex(where: { $0.id == job.id }) { rows[index].timestampsCorrected = false }
                 setState(job.id, "Processing…")
                 do {
                     let output = try await Task.detached(priority: .userInitiated) {
@@ -211,6 +196,10 @@ final class AppModel: ObservableObject {
                                 Task { @MainActor [weak self] in
                                     guard self?.activeJobID == job.id else { return }
                                     self?.processingPhase = phase
+                                    if phase == .repairingTimestamps,
+                                       let index = self?.rows.firstIndex(where: { $0.id == job.id }) {
+                                        self?.rows[index].timestampsCorrected = true
+                                    }
                                 }
                             }, log: { text in
                                 Task { @MainActor [weak self] in self?.appendLog(text) }

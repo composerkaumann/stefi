@@ -25,7 +25,6 @@ public struct MediaStream: Codable, Equatable, Sendable, Identifiable {
         return parts.joined(separator: " · ")
     }
 }
-
 public struct MediaProbe: Codable, Equatable, Sendable {
     public var streams: [MediaStream]
     public var format: FormatInfo?
@@ -70,15 +69,25 @@ public enum AudioPolicy {
         "vob", "ts", "m2ts", "mts", "webm", "wmv", "asf", "flv", "f4v", "ogv", "ogm", "3gp", "3g2"
     ]
     public static func canCopy(_ s: MediaStream) -> Bool {
-        s.codec_type == "audio" && s.channels == 2 && s.codec != "unknown" && !excluded.contains(s.codec)
+        guard s.codec_type == "audio", s.codec != "unknown" else { return false }
+        // Preserve mono even in Dolby/DTS; the exclusion applies to stereo.
+        return s.channels == 1 || (s.channels == 2 && !excluded.contains(s.codec))
     }
     public static func needsCleanup(_ p: MediaProbe) -> Bool {
-        !p.audio.isEmpty && !(p.audio.count == 1 && canCopy(p.audio[0]))
+        !p.audio.isEmpty && !(p.audio.count == 1 && (p.audio[0].channels == 1 || canCopy(p.audio[0])))
     }
     public static func preferred(_ p: MediaProbe) -> MediaStream? {
-        let stereo = p.audio.filter(canCopy)
+        let stereo = p.audio.filter { $0.channels == 2 && canCopy($0) }
         if !stereo.isEmpty {
             return stereo.sorted {
+                if $0.isDefault != $1.isDefault { return $0.isDefault }
+                return $0.index < $1.index
+            }.first
+        }
+        // Without suitable stereo, preserve mono instead of encoding surround.
+        let mono = p.audio.filter { $0.channels == 1 && canCopy($0) }
+        if !mono.isEmpty {
+            return mono.sorted {
                 if $0.isDefault != $1.isDefault { return $0.isDefault }
                 return $0.index < $1.index
             }.first
@@ -114,24 +123,5 @@ public struct MediaCandidate: Identifiable, Sendable {
     public init(url: URL, probe: MediaProbe, stamp: FileStamp) {
         self.url = url; self.probe = probe; self.stamp = stamp
         self.selectedIndex = AudioPolicy.preferred(probe)!.index
-    }
-}
-
-public enum FileSafety {
-    public static func exists(_ url: URL) -> Bool {
-        var info = stat()
-        return url.path.withCString { lstat($0, &info) == 0 }
-    }
-    /// Atomic publication on macOS, with exclusive destination creation. Unlike
-    /// a pre-check followed by move, RENAME_EXCL also protects concurrent writers.
-    public static func publish(_ temporary: URL, to output: URL) throws {
-        let result = temporary.path.withCString { src in
-            output.path.withCString { dst in renamex_np(src, dst, UInt32(RENAME_EXCL)) }
-        }
-        if result != 0 {
-            let code = errno
-            if code == EEXIST { throw CleanupError.exists(output) }
-            throw CleanupError.message("Could not safely publish output: \(String(cString: strerror(code))). Original untouched.")
-        }
     }
 }
