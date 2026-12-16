@@ -73,7 +73,7 @@ If publication fails after validation, the completed file is retained in its
 private scratch folder on the share and its exact path is shown in the error/log.
 Other failed or cancelled temporary outputs are discarded.
 
-The app build is Apple Silicon and targets macOS 14 or newer. Your separately
+The app build is Apple Silicon and targets macOS 26 or newer. Your separately
 installed FFmpeg must support your macOS version. FFmpeg is NOT bundled; Docker
 is NOT used. No NAS credentials are used. It is ad-hoc signed for local use, not
 Developer ID notarized. Do not disable Gatekeeper globally.
@@ -98,8 +98,6 @@ Run these commands in Terminal one at a time:
    ```sh
    eval "$(/opt/homebrew/bin/brew shellenv)"
    ```
-
-   On Intel, use `/usr/local/bin/brew` instead.
 
 3. Install [FFmpeg](https://formulae.brew.sh/formula/ffmpeg), which includes ffprobe:
 
@@ -130,7 +128,7 @@ uses the same Swift files as the optional Swift Package; no source copies are re
 Hosted unit tests suppress the launch folder picker.
 
 The checked-in project requires Xcode 15 or newer and builds for Apple Silicon,
-with a macOS 14 deployment target. Local signing uses an ad-hoc signature and
+with a macOS 26 deployment target. Local signing uses an ad-hoc signature and
 does not require an Apple Developer team. The app needs access to the selected
 media folder and installed FFmpeg binaries, so the App Sandbox is disabled.
 

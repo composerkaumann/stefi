@@ -5,11 +5,7 @@ struct InstallationView: View {
     @ObservedObject var model: AppModel
     @State private var copied = ""
     private let installer = #"/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)""#
-    #if arch(arm64)
     private let shellenv = #"eval "$(/opt/homebrew/bin/brew shellenv)""#
-    #else
-    private let shellenv = #"eval "$(/usr/local/bin/brew shellenv)""#
-    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {

@@ -113,7 +113,7 @@ def main():
                obj("group:Config", "PBXGroup", children=[version, info], name="Configuration", sourceTree="<group>"),
                obj("group:Products", "PBXGroup", children=list(products.values()), name="Products", sourceTree="<group>")]
     main_group = obj("group:main", "PBXGroup", children=groups, sourceTree="<group>")
-    settings = dict(SDKROOT="macosx", MACOSX_DEPLOYMENT_TARGET="14.0", SWIFT_VERSION="5.0",
+    settings = dict(SDKROOT="macosx", MACOSX_DEPLOYMENT_TARGET="26.0", SWIFT_VERSION="5.0",
                     CLANG_ENABLE_MODULES="YES", CLANG_ENABLE_OBJC_ARC="YES", ARCHS="arm64",
                     ONLY_ACTIVE_ARCH="YES", SWIFT_STRICT_CONCURRENCY="targeted")
     project = obj("project", "PBXProject", attributes=dict(LastUpgradeCheck="1600", BuildIndependentTargetsInParallel="YES"),

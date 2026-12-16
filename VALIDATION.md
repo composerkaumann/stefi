@@ -116,5 +116,5 @@ Validated on an Apple Silicon Mac with locally installed Homebrew FFmpeg 9.0.1.
   removing or changing the real installed FFmpeg tools.
 
 This is not a full-length film compatibility guarantee. Unusual stream/container
-combinations may fail safely. macOS 14 is the deployment target, not a tested OS
+combinations may fail safely. macOS 26 is the deployment target, not a tested OS
 matrix. The app is not Developer ID notarized.

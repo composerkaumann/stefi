@@ -1,3 +1,7 @@
+#if !arch(arm64)
+#error("SteFi requires Apple Silicon.")
+#endif
+
 import Foundation
 
 public struct ToolPaths: Sendable {
