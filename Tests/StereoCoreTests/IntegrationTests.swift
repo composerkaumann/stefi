@@ -322,6 +322,16 @@ final class IntegrationTests: XCTestCase {
         XCTAssertFalse(FileSafety.exists(c.outputURL))
     }
 
+    func testPrematureEndBeforeRetryMappingRejectsSuccessfulExit() throws {
+        let source = try generate("retry incomplete.mkv", codec: "ac3", channels: 6)
+        let job = try candidate(source)
+        let retry = try retryEngine(retryError: "[in#0/matroska,webm @ 0x123] [warning] File ended prematurely")
+        XCTAssertThrowsError(try retry.convert(job, allowMKV: false, token: CancellationToken())) { error in
+            XCTAssertTrue(error.localizedDescription.contains("incomplete input"))
+        }
+        XCTAssertFalse(FileSafety.exists(job.outputURL))
+    }
+
     func testUnrelatedFFmpegFailureDoesNotTriggerTimestampRetry() throws {
         let source = try generate("do not retry.mkv", codec: "ac3", channels: 6)
         let c = try candidate(source), recorder = StatsRecorder()
@@ -436,4 +446,30 @@ func stereoLimiterProtectsPeaksAndKeepsCenterLevel() throws {
             #expect((centerOnly ? 0.33...0.38 : 0.80...1.0).contains(Double(peak)))
         }
     }
+}
+
+@Test(.enabled(if: ToolPaths.discover(custom: ProcessInfo.processInfo.environment["STEREO_TEST_TOOLS"]) != nil))
+func truncatedMatroskaIsNeverPublished() throws {
+    let tools = try #require(ToolPaths.discover(custom: ProcessInfo.processInfo.environment["STEREO_TEST_TOOLS"]))
+    let engine = CleanupEngine(tools: tools)
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let token = CancellationToken()
+    let source = root.appendingPathComponent("cut.mkv")
+    let generated = try ProcessRunner.run(tools.ffmpeg, [
+        "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=24:duration=5",
+        "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=5",
+        "-c:v", "mpeg4", "-c:a", "flac", "-ac", "6", "-cluster_time_limit", "250", source.path
+    ], token: token)
+    try #require(generated.status == 0, Comment(rawValue: generated.stderr))
+    let bytes = try Data(contentsOf: source)
+    let cut = bytes.prefix(bytes.count / 2)
+    try cut.write(to: source)
+    let job = try MediaCandidate(url: source, probe: engine.probe(source, token: token), stamp: FileStamp.read(source))
+    #expect(throws: CleanupError.self) {
+        try engine.convert(job, allowMKV: false, token: token)
+    }
+    #expect(try Data(contentsOf: source) == cut)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [source.lastPathComponent])
 }

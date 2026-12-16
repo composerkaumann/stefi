@@ -7,6 +7,7 @@ public struct MediaStream: Codable, Equatable, Sendable, Identifiable {
     public var codec_name: String?
     public var channels: Int?
     public var sample_rate: String?
+    public var duration: String?
     public var tags: [String: String]?
     public var disposition: [String: Int]?
     public var id: Int { index }

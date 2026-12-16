@@ -4,6 +4,7 @@ import Foundation
 final class TimestampRepairPolicy: @unchecked Sendable {
     private let lock = NSLock()
     private var videoTimestampError = false
+    private var truncated = false
     private var unrelatedError = false
     private static let exclusions = ["error decoding", "error opening", "error writing", "permission denied",
                                      "no space left", "input/output error", "invalid data found"]
@@ -12,16 +13,32 @@ final class TimestampRepairPolicy: @unchecked Sendable {
         let lower = line.lowercased()
         lock.lock()
         defer { lock.unlock() }
+        // Demuxers can report an incomplete input yet return success, even with -xerror.
+        let message = lower.trimmingCharacters(in: .whitespacesAndNewlines)
+        if message.hasPrefix("[") || message == "file ended prematurely" || message == "unexpected end of file" {
+            if message.contains("file ended prematurely") || message.contains("unexpected end of file")
+                || (message.contains("partial file") && message.contains("offset")) {
+                truncated = true
+            }
+        }
         if lower.contains("[vost#") && lower.contains("/copy") && lower.contains("non-monotonic dts;") {
             videoTimestampError = true
         }
         if Self.exclusions.contains(where: lower.contains) { unrelatedError = true }
     }
 
+    func checkCompleteness() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        if truncated {
+            throw CleanupError.message("FFmpeg reported an incomplete input file. No output was saved.")
+        }
+    }
+
     func shouldRetry(status: Int32) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return status != 0 && videoTimestampError && !unrelatedError
+        return status != 0 && videoTimestampError && !unrelatedError && !truncated
     }
 }
 

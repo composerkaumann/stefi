@@ -38,7 +38,7 @@ public struct CleanupEngine: Sendable {
     public func probe(_ url: URL, token: CancellationToken) throws -> MediaProbe {
         let result = try ProcessRunner.run(tools.ffprobe, [
             "-v", "error", "-show_entries",
-            "stream=index,codec_type,codec_name,channels,sample_rate:stream_disposition=default,comment,original:stream_tags=language,title:format=duration:chapter=id",
+            "stream=index,codec_type,codec_name,channels,sample_rate,duration:stream_disposition=default,comment,original:stream_tags=language,title:format=duration:chapter=id",
             "-of", "json", url.path
         ], token: token)
         guard result.status == 0 else { throw CleanupError.message("Cannot read \(url.lastPathComponent): \(result.stderr)") }
@@ -131,6 +131,15 @@ public struct CleanupEngine: Sendable {
             let after = output.streams.filter { $0.codec_type == type }.map(\.codec)
             guard before == after else { throw CleanupError.message("Validation failed: \(type) stream count or codecs changed.") }
         }
+        // Container duration can legitimately shrink when a longer audio track is removed.
+        let sourceVideo = candidate.probe.streams.filter { $0.codec_type == "video" }
+        let outputVideo = output.streams.filter { $0.codec_type == "video" }
+        for (source, saved) in zip(sourceVideo, outputVideo) {
+            if let before = Double(source.duration ?? ""), let after = Double(saved.duration ?? ""),
+               before > 0, after >= 0, before - after > 1 {
+                throw CleanupError.message("Validation failed: a copied video stream is more than one second shorter.")
+            }
+        }
         guard (candidate.probe.chapters?.count ?? 0) == (output.chapters?.count ?? 0) else {
             throw CleanupError.message("Validation failed: chapter count changed.")
         }
@@ -164,7 +173,7 @@ public struct CleanupEngine: Sendable {
         let policy = TimestampRepairPolicy()
         func attempt(repairTimestamps: Bool, diagnostics: RetryDiagnostics? = nil) throws -> ProcessResult {
             let parser = ProgressParser()
-            return try ProcessRunner.run(tools.ffmpeg, Self.arguments(for: candidate, temporary: temporary, repairTimestamps: repairTimestamps), token: token,
+            let result = try ProcessRunner.run(tools.ffmpeg, Self.arguments(for: candidate, temporary: temporary, repairTimestamps: repairTimestamps), token: token,
                 onLine: { line in
                     if let stats = parser.consume(line) {
                         statistics(stats)
@@ -173,9 +182,11 @@ public struct CleanupEngine: Sendable {
                         }
                     }
                 }, onErrorLine: { line in
-                    if let diagnostics { diagnostics.consume(line) }
-                    else { policy.consume(line) }
+                    policy.consume(line)
+                    diagnostics?.consume(line)
                 }, onErrorText: log)
+            try policy.checkCompleteness()
+            return result
         }
         var result = try attempt(repairTimestamps: false)
         var repairedTimestamps = false

@@ -203,3 +203,25 @@ func incompatibleMonoNeedsConversion(_ codec: String) {
     #expect(!AudioPolicy.canCopy(mono))
     #expect(AudioPolicy.needsCleanup(MediaProbe(streams: [mono])))
 }
+
+@Test func prematureEndBlocksTimestampRetryAndSuccess() {
+    let policy = TimestampRepairPolicy()
+    policy.consume("[vost#0:0/copy] Non-monotonic DTS; previous: 20, current: 10")
+    policy.consume("[in#0/matroska,webm @ 0x123] [warning] File ended prematurely")
+    #expect(!policy.shouldRetry(status: 1))
+    #expect(throws: CleanupError.self) { try policy.checkCompleteness() }
+}
+
+@Test func validateVideoLengthIndependentlyOfRemovedAudio() throws {
+    var video = MediaStream(index: 0, codec_type: "video", codec_name: "hevc", duration: "10")
+    let audio = MediaStream(index: 1, codec_type: "audio", codec_name: "aac", channels: 2, sample_rate: "48000")
+    let extra = MediaStream(index: 2, codec_type: "audio", codec_name: "aac", channels: 1, duration: "15")
+    let input = MediaProbe(streams: [video, audio, extra], format: .init(duration: "15"))
+    let job = MediaCandidate(url: URL(fileURLWithPath: "/film.mp4"), probe: input,
+                             stamp: FileStamp(size: 1, modified: .distantPast, inode: 1))
+    try CleanupEngine.validate(MediaProbe(streams: [video, audio], format: .init(duration: "10")), against: job)
+    video.duration = "6"
+    #expect(throws: CleanupError.self) {
+        try CleanupEngine.validate(MediaProbe(streams: [video, audio], format: .init(duration: "10")), against: job)
+    }
+}

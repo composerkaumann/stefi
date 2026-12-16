@@ -30,6 +30,11 @@ FPS is processing throughput, not the video's original frame rate; missing or ze
 FPS is shown as a dash. ETA is an estimate for the current file, excluding final
 verification. Unknown durations/speeds do not produce invented percentages or ETAs.
 
+SteFi rejects premature end-of-file diagnostics on either attempt, even when
+FFmpeg exits successfully. When both files report video stream durations, a
+copied video shortened by more than one second also fails verification.
+Malformed files with no diagnostic or reliable duration can still go undetected.
+
 If strict processing fails specifically because copied video has non-monotonic
 DTS, SteFi retries once with FFmpeg's normal timestamp correction. Video and
 subtitles are still copied, and audio decode errors/other processing errors still
