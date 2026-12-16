@@ -118,3 +118,18 @@ Validated on an Apple Silicon Mac with locally installed Homebrew FFmpeg 9.0.1.
 This is not a full-length film compatibility guarantee. Unusual stream/container
 combinations may fail safely. macOS 26 is the deployment target, not a tested OS
 matrix. The app is not Developer ID notarized.
+
+## SMB validation on 2026-12-16
+
+Xcode passed 73 tests and skipped three fixture-dependent tests. Both mounted
+SMB tests passed separately with STEFI_SMB_TEST_ROOT set. Only the external
+timestamp regression fixture remained untested. The share returned errno 45
+for exclusive rename and used exclusive copy with SHA-256 read-back. A generated
+DTS file converted to 44.1 kHz stereo AAC with unchanged original and video
+hashes. Collision and cancellation checks passed.
+
+Tests injected network errors during rename, link, partial write, synchronization
+and close. The share remained mounted throughout. Actual server outages and
+reconnection timing were not tested. Cancellation can only take effect after
+a pending filesystem call returns. Check the logged destination for a possible
+partial copy before retrying.

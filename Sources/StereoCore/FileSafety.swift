@@ -14,6 +14,9 @@ struct PublicationOperations {
     var rename: (URL, URL) -> Int32
     var link: (URL, URL) -> Int32
     var write: (Int32, UnsafeRawPointer, Int) -> Int
+    var synchronize: (Int32) -> Int32 = { Darwin.fsync($0) }
+    var closeOutput: (Int32) -> Int32 = { Darwin.close($0) }
+
     static let live = PublicationOperations(rename: { source, target in
         let result = source.path.withCString { src in
             target.path.withCString { dst in renamex_np(src, dst, UInt32(RENAME_EXCL)) }
@@ -51,6 +54,7 @@ public enum FileSafety {
         // Do not hide permission, disk or network failures behind a fallback.
         guard [ENOTSUP, ENOSYS, EINVAL, EXDEV].contains(renameError) else { throw failure(renameError) }
 
+        try token.check()
         let linkError = operations.link(temporary, output)
         if linkError == 0 {
             log("Saved using an exclusive hard link (network-compatible).\n")
@@ -60,7 +64,7 @@ public enum FileSafety {
         guard [ENOTSUP, ENOSYS, EINVAL, EXDEV, EPERM].contains(linkError) else { throw failure(linkError) }
 
         log("Saving on this filesystem using exclusive creation; verifying copied bytes…\n")
-        try exclusiveCopy(temporary, to: output, token: token, log: log, write: operations.write)
+        try exclusiveCopy(temporary, to: output, token: token, log: log, operations: operations)
         return .exclusiveCopy
     }
 
@@ -69,7 +73,7 @@ public enum FileSafety {
     /// is visible during copying; a failed copy may leave a partial file.
     private static func exclusiveCopy(_ source: URL, to output: URL, token: CancellationToken,
                                       log: @escaping @Sendable (String) -> Void,
-                                      write: (Int32, UnsafeRawPointer, Int) -> Int) throws {
+                                      operations: PublicationOperations) throws {
         try token.check()
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
@@ -81,9 +85,10 @@ public enum FileSafety {
             if code == EEXIST { throw CleanupError.exists(output) }
             throw failure(code)
         }
+        var closed = false
         var complete = false
         defer {
-            Darwin.close(fd)
+            if !closed { _ = operations.closeOutput(fd) }
             // A pathname can be replaced between lstat and unlink.
             if !complete {
                 log("Copy incomplete. Check for a partial file before retrying: \(output.path)\n")
@@ -102,7 +107,7 @@ public enum FileSafety {
                 var offset = 0
                 while offset < buffer.count {
                     try token.check()
-                    let count = write(fd, buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
+                    let count = operations.write(fd, buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
                     if count < 0 && errno == EINTR { continue }
                     guard count > 0 else { throw failure(count == 0 ? EIO : errno) }
                     offset += count
@@ -115,7 +120,7 @@ public enum FileSafety {
             }
         }
         guard copied == sourceInfo.st_size else { throw failure(EIO) }
-        guard fsync(fd) == 0 else { throw failure(errno) }
+        guard operations.synchronize(fd) == 0 else { throw failure(errno) }
         guard lseek(fd, 0, SEEK_SET) == 0 else { throw failure(errno) }
         var outputHash = SHA256()
         var buffer = [UInt8](repeating: 0, count: 4 * 1024 * 1024)
@@ -133,11 +138,17 @@ public enum FileSafety {
             throw CleanupError.message("Saved output did not pass its byte-for-byte verification.")
         }
         try token.check()
-        // The descriptor can still refer to a removed or renamed file.
+        // Network filesystems can report deferred write errors on close.
+        // Never retry close because the descriptor number can be reused.
+        closed = true
+        guard operations.closeOutput(fd) == 0 else { throw failure(errno) }
+        try token.check()
+        // The verified file may have been removed or renamed during the copy.
         var current = stat()
         guard output.path.withCString({ lstat($0, &current) }) == 0,
-              current.st_dev == identity.st_dev, current.st_ino == identity.st_ino else {
-            throw CleanupError.message("Output was removed or replaced during copying.")
+              current.st_dev == identity.st_dev, current.st_ino == identity.st_ino,
+              current.st_size == verified else {
+            throw CleanupError.message("Output was removed, resized or replaced during copying.")
         }
         complete = true
         log("Saved output verified byte-for-byte.\n")

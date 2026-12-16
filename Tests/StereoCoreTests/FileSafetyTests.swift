@@ -188,3 +188,64 @@ final class FileSafetyTests: XCTestCase {
     #expect(try Data(contentsOf: output) == replacement)
     #expect(try Data(contentsOf: source) == original)
 }
+
+private enum NetworkFailure: CaseIterable {
+    case rename, link, write, synchronize, close
+}
+
+@Test(arguments: NetworkFailure.allCases)
+private func networkFailuresNeverReportSuccessfulPublication(_ stage: NetworkFailure) throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appendingPathComponent("verified")
+    let output = root.appendingPathComponent("output")
+    let data = Data(repeating: 42, count: 8192)
+    try data.write(to: source)
+    var operations = PublicationOperations.live
+    operations.rename = { _, _ in stage == .rename ? ENETDOWN : ENOTSUP }
+    operations.link = { _, _ in stage == .link ? ETIMEDOUT : ENOTSUP }
+    switch stage {
+    case .rename, .link:
+        break
+    case .write:
+        operations.write = { fd, bytes, count in
+            if count == data.count { return Darwin.write(fd, bytes, 1024) }
+            errno = ECONNRESET
+            return -1
+        }
+    case .synchronize:
+        operations.synchronize = { _ in errno = EIO; return -1 }
+    case .close:
+        operations.closeOutput = { fd in
+            _ = Darwin.close(fd)
+            errno = EIO
+            return -1
+        }
+    }
+    #expect(throws: CleanupError.self) {
+        try FileSafety.publish(source, to: output, operations: operations)
+    }
+    #expect(try Data(contentsOf: source) == data)
+    if stage == .rename || stage == .link {
+        #expect(!FileSafety.exists(output))
+    } else {
+        let partial = try Data(contentsOf: output)
+        #expect(partial.count == (stage == .write ? 1024 : data.count))
+        #expect(throws: CleanupError.self) { try FileSafety.publish(source, to: output) }
+        #expect(try Data(contentsOf: output) == partial)
+    }
+}
+
+@Test func cancellationWhileRenameIsPendingStopsFallback() throws {
+    let token = CancellationToken()
+    var operations = PublicationOperations.live
+    operations.rename = { _, _ in token.cancel(); return ENOTSUP }
+    operations.link = { _, _ in Issue.record("Link attempted after cancellation"); return EIO }
+    let root = FileManager.default.temporaryDirectory
+    #expect(throws: CleanupError.self) {
+        try FileSafety.publish(root.appendingPathComponent(UUID().uuidString),
+                               to: root.appendingPathComponent(UUID().uuidString),
+                               token: token, operations: operations)
+    }
+}
