@@ -2,6 +2,12 @@
 
 16.12.2026 · 47f64a9 · FFmpeg 9.1 · macOS arm64
 
+## Esmane ühilduvusprobleem – Dolby mono jääb alles
+
+Kasutaja Infuse’i seadistuses ei mängi Dolby heli ilma lisatasuta. Teleri küljes on stereokõlarid. Praegune AudioPolicy.needsCleanup jätab üksiku monoraja alati töötlemata. AudioPolicy.canCopy lubab ka AC-3 ja E-AC-3 mono kopeerida ning validaator aktsepteerib seda. Mitme raja puhul võib selline mono saada ainsaks väljundrajaks. Seda käitumist kinnitavad olemasolevad monotestid.
+
+Soovitus. Kontrolli välistatud koodekit enne kanalite arvu nii skannimisel, valikul kui ka väljundi kontrollis. Teisenda ka Dolby mono AAC-ks. Sobiv mono võib jääda muutmata. Kontrolli eraldi üksikut AC-3 ja E-AC-3 monorada ning mitme rajaga filmi, kus Dolby põhihelile lisandub stereo-kommentaar. Eesmärk on säilitada filmi põhiheli. Infuse’i taasesitust teleris pole testitud.
+
 ## 1. Kõrge risk – poolik väljund võib läbida kontrolli
 
 CleanupEngine.convert kontrollib kestust ainult ajatemplite korduskatse järel. CleanupEngine.probe ei käsitle eduka väljumisega kaasnevaid veateateid tõrkena. Tavakatsel ei piisa FFmpegi võtme `-xerror` kasutamisest.
