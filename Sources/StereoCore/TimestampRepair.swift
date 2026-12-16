@@ -1,15 +1,27 @@
 import Foundation
 
-enum TimestampRepairPolicy {
-    static func shouldRetry(status: Int32, stderr: String) -> Bool {
-        guard status != 0 else { return false }
-        let lower = stderr.lowercased()
-        let hasCopiedVideoTimestampError = lower.components(separatedBy: .newlines).contains {
-            $0.contains("[vost#") && $0.contains("/copy") && $0.contains("non-monotonic dts;")
+/// Keep the retry decision independent of the bounded stderr log.
+final class TimestampRepairPolicy: @unchecked Sendable {
+    private let lock = NSLock()
+    private var videoTimestampError = false
+    private var unrelatedError = false
+    private static let exclusions = ["error decoding", "error opening", "error writing", "permission denied",
+                                     "no space left", "input/output error", "invalid data found"]
+
+    func consume(_ line: String) {
+        let lower = line.lowercased()
+        lock.lock()
+        defer { lock.unlock() }
+        if lower.contains("[vost#") && lower.contains("/copy") && lower.contains("non-monotonic dts;") {
+            videoTimestampError = true
         }
-        let unrelatedErrors = ["error decoding", "error opening", "error writing", "permission denied",
-                               "no space left", "input/output error", "invalid data found"]
-        return hasCopiedVideoTimestampError && !unrelatedErrors.contains(where: lower.contains)
+        if Self.exclusions.contains(where: lower.contains) { unrelatedError = true }
+    }
+
+    func shouldRetry(status: Int32) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return status != 0 && videoTimestampError && !unrelatedError
     }
 }
 

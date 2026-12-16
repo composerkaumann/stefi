@@ -1,3 +1,4 @@
+import Testing
 import XCTest
 @testable import StereoCore
 
@@ -147,12 +148,12 @@ final class PolicyTests: XCTestCase {
 
     func testTimestampRetryIsLimitedToCopiedVideoDTSErrors() {
         let video = "[vost#0:0/copy @ 0x123] Non-monotonic DTS; previous: 1180, current: 1120; Error submitting a packet to the muxer: Invalid argument"
-        XCTAssertTrue(TimestampRepairPolicy.shouldRetry(status: 234, stderr: video))
-        XCTAssertFalse(TimestampRepairPolicy.shouldRetry(status: 0, stderr: video))
-        XCTAssertFalse(TimestampRepairPolicy.shouldRetry(status: 234, stderr: video.replacingOccurrences(of: "vost#", with: "aost#")))
-        XCTAssertFalse(TimestampRepairPolicy.shouldRetry(status: 234, stderr: "Error muxing a packet: Invalid argument"))
+        XCTAssertTrue(shouldRetry(status: 234, stderr: video))
+        XCTAssertFalse(shouldRetry(status: 0, stderr: video))
+        XCTAssertFalse(shouldRetry(status: 234, stderr: video.replacingOccurrences(of: "vost#", with: "aost#")))
+        XCTAssertFalse(shouldRetry(status: 234, stderr: "Error muxing a packet: Invalid argument"))
         for unrelated in ["Error decoding audio", "Permission denied", "No space left on device", "Input/output error"] {
-            XCTAssertFalse(TimestampRepairPolicy.shouldRetry(status: 234, stderr: video + "\n" + unrelated))
+            XCTAssertFalse(shouldRetry(status: 234, stderr: video + "\n" + unrelated))
         }
     }
 
@@ -194,4 +195,19 @@ final class PolicyTests: XCTestCase {
         XCTAssertThrowsError(try CleanupEngine.validate(probe([video, stream()]), against: c))
         XCTAssertThrowsError(try CleanupEngine.validate(probe([stream(), subtitle]), against: c))
     }
+}
+
+private func shouldRetry(status: Int32, stderr: String) -> Bool {
+    let policy = TimestampRepairPolicy()
+    stderr.components(separatedBy: .newlines).forEach(policy.consume)
+    return policy.shouldRetry(status: status)
+}
+
+@Test func earlyIOErrorPreventsRetryBeyondLogLimit() {
+    let policy = TimestampRepairPolicy()
+    policy.consume("Input/output error")
+    let line = String(repeating: "x", count: 1024)
+    for _ in 0..<513 { policy.consume(line) }
+    policy.consume("[vost#0:0/copy] Non-monotonic DTS; previous: 20, current: 10")
+    #expect(!policy.shouldRetry(status: 1))
 }

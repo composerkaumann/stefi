@@ -152,6 +152,7 @@ public struct CleanupEngine: Sendable {
         var temporary = scratch.appendingPathComponent("output").appendingPathExtension(output.pathExtension)
         log("\n\(candidate.url.lastPathComponent)\nSource: \(candidate.selected.label)\nOutput: \(output.lastPathComponent)\n")
         phase(.processing)
+        let policy = TimestampRepairPolicy()
         func attempt(repairTimestamps: Bool, diagnostics: RetryDiagnostics? = nil) throws -> ProcessResult {
             let parser = ProgressParser()
             return try ProcessRunner.run(tools.ffmpeg, Self.arguments(for: candidate, temporary: temporary, repairTimestamps: repairTimestamps), token: token,
@@ -162,11 +163,14 @@ public struct CleanupEngine: Sendable {
                             progress(min(0.99, fraction))
                         }
                     }
-                }, onErrorLine: { diagnostics?.consume($0) }, onErrorText: log)
+                }, onErrorLine: { line in
+                    if let diagnostics { diagnostics.consume(line) }
+                    else { policy.consume(line) }
+                }, onErrorText: log)
         }
         var result = try attempt(repairTimestamps: false)
         var repairedTimestamps = false
-        if TimestampRepairPolicy.shouldRetry(status: result.status, stderr: result.stderr) {
+        if policy.shouldRetry(status: result.status) {
             try token.check()
             guard candidate.stamp == (try FileStamp.read(candidate.url)) else {
                 throw CleanupError.message("Source changed before timestamp retry. Please rescan.")
