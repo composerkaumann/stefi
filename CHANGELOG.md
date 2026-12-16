@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.11 (12) — 2026-12-16
+
+- Clear All resets the batch. Remove from List excludes an individual video across rescans. Both leave files on disk.
+- Rename Clear to Deselect All to distinguish clearing checkmarks from removing videos.
+
 ## 1.0.10 (11) — 2026-12-16
 
 - Start without a folder picker. Open Folder scans only the selected directory.
