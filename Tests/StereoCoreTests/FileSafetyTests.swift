@@ -1,5 +1,6 @@
 import XCTest
 import Darwin
+import Testing
 @testable import StereoCore
 
 final class FileSafetyTests: XCTestCase {
@@ -64,16 +65,16 @@ final class FileSafetyTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: output), data)
     }
 
-    func testWriteFailureRemovesOnlyPartialOutputAndKeepsVerifiedSource() throws {
+    func testWriteFailureLeavesPartialOutputAndKeepsVerifiedSource() throws {
         try Data("verified".utf8).write(to: temporary)
         var operations = copyOperations
         operations.write = { _, _, _ in errno = ENOSPC; return -1 }
         XCTAssertThrowsError(try FileSafety.publish(temporary, to: output, operations: operations))
-        XCTAssertFalse(FileSafety.exists(output))
+        XCTAssertTrue(FileSafety.exists(output))
         XCTAssertEqual(try String(contentsOf: temporary), "verified")
     }
 
-    func testCancellationDuringCopyRemovesPartialOutput() throws {
+    func testCancellationDuringCopyLeavesPartialOutput() throws {
         let data = Data(repeating: 1, count: 130_000)
         try data.write(to: temporary)
         let token = CancellationToken()
@@ -84,7 +85,7 @@ final class FileSafetyTests: XCTestCase {
             return written
         }
         XCTAssertThrowsError(try FileSafety.publish(temporary, to: output, token: token, operations: operations))
-        XCTAssertFalse(FileSafety.exists(output))
+        XCTAssertTrue(FileSafety.exists(output))
         XCTAssertEqual(try Data(contentsOf: temporary), data)
     }
 
@@ -123,7 +124,7 @@ final class FileSafetyTests: XCTestCase {
         XCTAssertThrowsError(try FileSafety.publish(temporary, to: output, operations: operations)) { error in
             XCTAssertTrue(error.localizedDescription.contains("byte-for-byte verification"))
         }
-        XCTAssertFalse(FileSafety.exists(output))
+        XCTAssertTrue(FileSafety.exists(output))
         XCTAssertEqual(try Data(contentsOf: temporary), data)
     }
 
@@ -163,7 +164,27 @@ final class FileSafetyTests: XCTestCase {
             return result
         }
         XCTAssertThrowsError(try FileSafety.publish(source, to: failedCopy, token: token, operations: cancelled))
-        XCTAssertFalse(FileSafety.exists(failedCopy))
+        XCTAssertTrue(FileSafety.exists(failedCopy))
         XCTAssertEqual(try Data(contentsOf: source), data)
     }
+}
+
+@Test func replacementDuringSuccessfulWriteFailsPublication() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appendingPathComponent("source")
+    let output = root.appendingPathComponent("output")
+    let original = Data("verified".utf8)
+    let replacement = Data("replacement".utf8)
+    try original.write(to: source)
+    let operations = PublicationOperations(rename: { _, _ in ENOTSUP }, link: { _, _ in ENOTSUP }) { fd, bytes, count in
+        do { try replacement.write(to: output, options: .atomic) } catch { return -1 }
+        return Darwin.write(fd, bytes, count)
+    }
+    #expect(throws: CleanupError.self) {
+        try FileSafety.publish(source, to: output, operations: operations)
+    }
+    #expect(try Data(contentsOf: output) == replacement)
+    #expect(try Data(contentsOf: source) == original)
 }

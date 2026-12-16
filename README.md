@@ -66,8 +66,8 @@ does not support this, it tries an exclusive hard link, then exclusive file crea
 All methods refuse an existing destination, including dangling symlinks and files
 created by another writer during publication. No media needs to be copied to the
 Mac's local disk. The copy fallback uses additional network I/O and space on the
-share, and its final filename is visible while being written. Stop/cancellation
-removes its own partial output. Saving progress appears in the processing log.
+share, and its final filename is visible while being written. If copying fails or is cancelled, check the logged path for a partial file
+before retrying. SteFi leaves it in place to protect concurrent replacements. Saving progress appears in the processing log.
 
 If publication fails after validation, the completed file is retained in its
 private scratch folder on the share and its exact path is shown in the error/log.

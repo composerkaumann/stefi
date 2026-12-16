@@ -66,7 +66,7 @@ public enum FileSafety {
 
     /// The SMB fallback uses O_EXCL, never a check followed by an overwriting
     /// rename. No media is transferred to the Mac's local disk. The final name
-    /// is visible during copying; errors/cancellation remove only our own file.
+    /// is visible during copying; a failed copy may leave a partial file.
     private static func exclusiveCopy(_ source: URL, to output: URL, token: CancellationToken,
                                       log: @escaping @Sendable (String) -> Void,
                                       write: (Int32, UnsafeRawPointer, Int) -> Int) throws {
@@ -81,21 +81,16 @@ public enum FileSafety {
             if code == EEXIST { throw CleanupError.exists(output) }
             throw failure(code)
         }
-        var identity = stat()
-        guard fstat(fd, &identity) == 0 else {
-            let code = errno; Darwin.close(fd); throw failure(code)
-        }
         var complete = false
         defer {
-            if !complete {
-                // Another writer's replacement must never be removed.
-                var current = stat()
-                let owned = output.path.withCString { lstat($0, &current) == 0 }
-                    && current.st_dev == identity.st_dev && current.st_ino == identity.st_ino
-                if owned { _ = output.path.withCString { Darwin.unlink($0) } }
-            }
             Darwin.close(fd)
+            // A pathname can be replaced between lstat and unlink.
+            if !complete {
+                log("Copy incomplete. Check for a partial file before retrying: \(output.path)\n")
+            }
         }
+        var identity = stat()
+        guard fstat(fd, &identity) == 0 else { throw failure(errno) }
         var sourceHash = SHA256()
         var copied: Int64 = 0
         var lastUpdate = Date.distantPast
@@ -138,6 +133,12 @@ public enum FileSafety {
             throw CleanupError.message("Saved output did not pass its byte-for-byte verification.")
         }
         try token.check()
+        // The descriptor can still refer to a removed or renamed file.
+        var current = stat()
+        guard output.path.withCString({ lstat($0, &current) }) == 0,
+              current.st_dev == identity.st_dev, current.st_ino == identity.st_ino else {
+            throw CleanupError.message("Output was removed or replaced during copying.")
+        }
         complete = true
         log("Saved output verified byte-for-byte.\n")
     }
