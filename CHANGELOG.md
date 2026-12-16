@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.12 (13) — 2026-12-16
+
+- Fix a SwiftUI crash when removing videos or clearing the batch. Clearing the list returns to the start screen.
+- Move Remove from List beside the filename and add a minus icon and button border.
+
 ## 1.0.11 (12) — 2026-12-16
 
 - Clear All resets the batch. Remove from List excludes an individual video across rescans. Both leave files on disk.
