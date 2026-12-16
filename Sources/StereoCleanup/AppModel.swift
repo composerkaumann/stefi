@@ -19,6 +19,7 @@ final class AppModel {
     var folder: URL?
     private(set) var addedFiles: [URL] = []
     @ObservationIgnored private var scannedPaths = Set<String>()
+    @ObservationIgnored private var removedPaths = Set<String>()
     var hasInputs: Bool { folder != nil || !addedFiles.isEmpty }
     var rows: [MovieRow] = []
     var busy = false
@@ -143,12 +144,12 @@ final class AppModel {
 
     func scan() {
         guard hasInputs else { return }
-        scan(folder: folder, files: addedFiles, appending: false)
+        scan(folder: folder, files: addedFiles, appending: false, rescan: true)
     }
 
-    private func scan(folder directory: URL?, files: [URL], appending: Bool) {
+    private func scan(folder directory: URL?, files: [URL], appending: Bool, rescan: Bool = false) {
         guard !busy else { return }
-        let excluded = appending ? scannedPaths : []
+        let excluded = appending ? scannedPaths : (rescan ? removedPaths : [])
         guard let tools else {
             status = "FFmpeg and ffprobe are missing. Open the installation guide."
             missingToolsAlert()
@@ -186,6 +187,7 @@ final class AppModel {
                     }
                     addedFiles += result.files
                 } else {
+                    if !rescan { removedPaths.removeAll() }
                     folder = directory
                     addedFiles = files
                     rows = []
@@ -195,7 +197,9 @@ final class AppModel {
                     logText = ""
                     showLog = false
                 }
-                scannedPaths.formUnion(result.files.map { $0.standardizedFileURL.path })
+                let imported = result.files.map { $0.standardizedFileURL.path }
+                scannedPaths.formUnion(imported)
+                removedPaths.subtract(imported)
                 rows += result.candidates.map { MovieRow(candidate: $0) }
                 inspected += result.inspected
                 alreadyReady += result.ready
@@ -211,6 +215,37 @@ final class AppModel {
             }
             finish()
         }
+    }
+
+    func removeFromList(_ id: MovieRow.ID) {
+        guard !busy, let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        let path = rows.remove(at: index).candidate.url.standardizedFileURL.path
+        addedFiles.removeAll { $0.standardizedFileURL.path == path }
+        scannedPaths.remove(path)
+        // A rescan enumerates the folder again. Explicit imports can restore excluded files.
+        if folder != nil { removedPaths.insert(path) }
+        inspected = max(0, inspected - 1)
+        if rows.isEmpty {
+            clearAll()
+        } else {
+            status = String(localized: "\(pending.count) need cleanup · \(alreadyReady) already compatible")
+        }
+    }
+
+    func clearAll() {
+        guard !busy else { return }
+        rows.removeAll()
+        folder = nil
+        addedFiles.removeAll()
+        scannedPaths.removeAll()
+        removedPaths.removeAll()
+        inspected = 0
+        alreadyReady = 0
+        fraction = 0
+        jobStarted = nil
+        jobFinished = nil
+        status = ""
+        showLog = false
     }
 
     func selectAll(_ value: Bool) {

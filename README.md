@@ -21,7 +21,10 @@ invoke FFmpeg and ffprobe directly, without Docker, jq, or a shell command strin
 5. Progress, safe cancellation, per-file failures, logs and Finder reveal are built in.
 
 Use **Rescan (R)** to refresh the folder and individually added files.
-R and O do not require the Command key.
+R and O do not require the Command key. **Deselect All** clears checkmarks.
+**Remove from List** excludes a video from the current batch, including rescans.
+Add it again explicitly or reopen its folder to restore it. **Clear All** resets
+the batch. Neither action deletes originals or processed files.
 
 The live statistics panel shows FFmpeg FPS, speed relative to real time, frames,
 processed media time / duration, elapsed time, estimated time remaining and output

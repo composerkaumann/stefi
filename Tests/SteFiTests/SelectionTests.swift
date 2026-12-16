@@ -201,4 +201,33 @@ func emptyScanFinishesBeforeIdleCallback() async throws {
     }
     #expect(batch.rows.map { $0.candidate.url.standardizedFileURL } == [first.standardizedFileURL, second.standardizedFileURL])
     #expect(batch.inspected == 2)
+    let original = try Data(contentsOf: first)
+    let firstID = try #require(batch.rows.first?.id)
+    batch.selectAll(true)
+    batch.removeFromList(firstID)
+    #expect(batch.selected.map(\.id) == [second.path])
+    await withCheckedContinuation { continuation in
+        batch.onIdle = { continuation.resume() }
+        batch.scan()
+        batch.clearAll()
+        batch.removeFromList(second.path)
+        #expect(batch.hasInputs && batch.rows.count == 1)
+    }
+    #expect(batch.rows.map(\.id) == [second.path])
+    await withCheckedContinuation { continuation in
+        batch.onIdle = { continuation.resume() }
+        batch.addFiles([first])
+    }
+    #expect(batch.rows.count == 2)
+    batch.clearAll()
+    #expect(!batch.hasInputs && batch.rows.isEmpty && batch.inspected == 0)
+    #expect(try Data(contentsOf: first) == original)
+    #expect(try Data(contentsOf: second) == original)
+    model.removeFromList(second.path)
+    model.scan()
+    try await waitForScan()
+    #expect(model.rows.map(\.id) == [third.path, first.path])
+    model.removeFromList(first.path)
+    model.removeFromList(third.path)
+    #expect(!model.hasInputs && model.rows.isEmpty)
 }

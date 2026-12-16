@@ -128,7 +128,10 @@ struct ContentView: View {
                     Text("\(model.copyCount) copy mono / stereo · \(model.pending.count - model.copyCount) encode AAC").foregroundStyle(.secondary)
                     Spacer()
                     Button("Select All") { model.selectAll(true) }.keyboardShortcut("a")
-                    Button("Clear") { model.selectAll(false) }
+                    Button("Deselect All") { model.selectAll(false) }
+                        .disabled(model.selected.isEmpty)
+                    Button("Clear All", action: model.clearAll)
+                        .help("Remove all videos from the list. Files stay on disk.")
                 }.font(.callout).controlSize(.small).disabled(model.busy)
             }
         }.padding(.horizontal, 20).padding(.vertical, 14)
@@ -180,6 +183,11 @@ struct ContentView: View {
                     Spacer()
                     if let output = row.output { Button("Show in Finder") { model.reveal(output) }.buttonStyle(.link) }
                     Text(row.state).foregroundStyle(row.error == nil ? Color.secondary : .red)
+                    Button("Remove from List") { model.removeFromList(row.id) }
+                        .buttonStyle(.borderless)
+                        .disabled(model.busy)
+                        .help("Remove this video from the list. The file stays on disk.")
+                        .accessibilityLabel("Remove \(row.candidate.url.lastPathComponent) from list")
                 }.font(.caption)
                 if let error = row.error { Text(error).font(.caption).foregroundStyle(.red).lineLimit(3).textSelection(.enabled) }
             }
