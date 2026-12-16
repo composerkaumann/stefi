@@ -53,7 +53,7 @@ struct ContentView: View {
                 }
                 .listStyle(.inset)
             }
-            ProcessingLog(model: model)
+            if model.hasInputs || !model.status.isEmpty { ProcessingLog(model: model) }
             if model.hasInputs || model.busy || !model.status.isEmpty {
                 Divider()
                 footer
@@ -138,8 +138,9 @@ struct ContentView: View {
     }
 
     private func movieRow(index: Int, row: MovieRow) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Toggle("Select \(row.candidate.url.lastPathComponent)", isOn: $model.rows[index].checked)
+        @Bindable var row = row
+        return HStack(alignment: .top, spacing: 12) {
+            Toggle("Select \(row.candidate.url.lastPathComponent)", isOn: $row.checked)
                 .labelsHidden().toggleStyle(.checkbox).disabled(model.busy || row.output != nil).padding(.top, 3)
             Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary).frame(width: 24, alignment: .trailing).padding(.top, 3)
             VStack(alignment: .leading, spacing: 7) {
@@ -150,6 +151,16 @@ struct ContentView: View {
                         .font(.caption.monospaced().weight(.semibold)).fixedSize()
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(AudioPolicy.canCopy(row.candidate.selected) ? Color.green.opacity(0.13) : Color.orange.opacity(0.13), in: Capsule())
+                    Button("Remove from List", systemImage: "minus.circle") {
+                        model.removeFromList(row.id)
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .disabled(model.busy)
+                    .help("Remove this video from the list. The file stays on disk.")
+                    .accessibilityLabel("Remove \(row.candidate.url.lastPathComponent) from list")
                 }
                 if !model.addedFiles.isEmpty {
                     Text(row.candidate.url.deletingLastPathComponent().path)
@@ -162,7 +173,7 @@ struct ContentView: View {
                             .lineLimit(1).truncationMode(.middle)
                             .accessibilityLabel("Keep audio, \(row.candidate.selected.label)")
                     } else {
-                        Picker("Keep audio", selection: $model.rows[index].candidate.selectedIndex) {
+                        Picker("Keep audio", selection: $row.candidate.selectedIndex) {
                             ForEach(row.candidate.probe.programAudio) { stream in Text(stream.label).tag(stream.index) }
                         }
                         .labelsHidden().pickerStyle(.menu)
@@ -183,11 +194,6 @@ struct ContentView: View {
                     Spacer()
                     if let output = row.output { Button("Show in Finder") { model.reveal(output) }.buttonStyle(.link) }
                     Text(row.state).foregroundStyle(row.error == nil ? Color.secondary : .red)
-                    Button("Remove from List") { model.removeFromList(row.id) }
-                        .buttonStyle(.borderless)
-                        .disabled(model.busy)
-                        .help("Remove this video from the list. The file stays on disk.")
-                        .accessibilityLabel("Remove \(row.candidate.url.lastPathComponent) from list")
                 }.font(.caption)
                 if let error = row.error { Text(error).font(.caption).foregroundStyle(.red).lineLimit(3).textSelection(.enabled) }
             }

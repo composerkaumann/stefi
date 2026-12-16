@@ -3,7 +3,13 @@ import AppKit
 import UniformTypeIdentifiers
 import StereoCore
 
-struct MovieRow: Identifiable {
+// SwiftUI may retain a control during removal. Its binding must outlive the list entry.
+@Observable
+final class MovieRow: Identifiable {
+    init(candidate: MediaCandidate) {
+        self.candidate = candidate
+    }
+
     var candidate: MediaCandidate
     var checked = false
     var state = "Ready"
@@ -249,9 +255,7 @@ final class AppModel {
     }
 
     func selectAll(_ value: Bool) {
-        var updated = rows
-        for i in updated.indices where updated[i].output == nil { updated[i].checked = value }
-        rows = updated
+        for row in rows where row.output == nil { row.checked = value }
     }
 
     func run(all: Bool) {

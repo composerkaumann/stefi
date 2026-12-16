@@ -1,3 +1,4 @@
+import SwiftUI
 import Observation
 import Testing
 import XCTest
@@ -230,4 +231,46 @@ func emptyScanFinishesBeforeIdleCallback() async throws {
     model.removeFromList(first.path)
     model.removeFromList(third.path)
     #expect(!model.hasInputs && model.rows.isEmpty)
+}
+
+@Test @MainActor
+func clearingRenderedRowsLeavesAnInteractiveEmptyWindow() async throws {
+    let model = AppModel()
+    let url = URL(fileURLWithPath: #filePath)
+    let stamp = try FileStamp.read(url)
+    let json = #"{"streams":[{"index":1,"codec_type":"audio","codec_name":"ac3","channels":6},{"index":2,"codec_type":"audio","codec_name":"aac","channels":2}]}"#
+    let probe = try JSONDecoder().decode(MediaProbe.self, from: Data(json.utf8))
+    func row(_ name: String) -> MovieRow {
+        MovieRow(candidate: MediaCandidate(url: url.appendingPathComponent(name), probe: probe, stamp: stamp))
+    }
+    model.tools = ToolPaths(directory: url)
+    model.folder = url
+    let first = row("first.mkv")
+    let second = row("second.mkv")
+    model.rows = [first, second]
+    let host = NSHostingView(rootView: ContentView(model: model))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 680),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = host
+    window.layoutIfNeeded()
+    @Bindable var retained = first
+    let check = $retained.checked
+    let track = $retained.candidate.selectedIndex
+    model.removeFromList(first.id)
+    window.layoutIfNeeded()
+    check.wrappedValue = true
+    track.wrappedValue = 2
+    #expect(!second.checked && second.candidate.selectedIndex == 1)
+    model.clearAll()
+    await Task.yield()
+    window.layoutIfNeeded()
+    #expect(check.wrappedValue && track.wrappedValue == 2)
+    #expect(!model.hasInputs && model.rows.isEmpty && model.status.isEmpty)
+    #expect(window.contentView === host)
+    model.rows = [row("first.mkv")]
+    window.layoutIfNeeded()
+    #expect(model.selected.isEmpty)
+    model.removeFromList(first.id)
+    window.layoutIfNeeded()
+    #expect(model.rows.isEmpty)
 }
