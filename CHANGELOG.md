@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.10 (11) — 2026-12-16
+
+- Start without a folder picker. Open Folder scans only the selected directory.
+- Add Files supports multiple selections and Finder drops append videos to the same list.
+- Preserve existing selections when appending, skip duplicate paths and rescan mixed batches.
+
 ## 1.0.9 (10) — 2026-12-16
 
 - Require macOS 26 on Apple Silicon. Update the toolbar, processing controls and progress display with SwiftUI Observation and Liquid Glass.
