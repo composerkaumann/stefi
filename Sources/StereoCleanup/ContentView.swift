@@ -2,7 +2,7 @@ import SwiftUI
 import StereoCore
 
 struct ContentView: View {
-    @ObservedObject var model: AppModel
+    @Bindable var model: AppModel
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,29 +31,20 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
-                    ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
+                    ForEach(model.rows.enumerated(), id: \.element.id) { index, row in
                         movieRow(index: index, row: row)
                     }
                 }
                 .listStyle(.inset)
             }
-            if !model.logText.isEmpty {
-                Divider()
-                DisclosureGroup(isExpanded: $model.showLog) {
-                    ScrollView {
-                        Text(model.logText).font(.system(size: 11, design: .monospaced))
-                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                    }
-                    .frame(height: 150).background(.background)
-                    HStack { Spacer(); Button("Save Log…", action: model.saveLog).controlSize(.small) }
-                } label: { Label("Processing log", systemImage: "text.alignleft").font(.callout) }
-                .padding(.horizontal, 20).padding(.vertical, 8)
-            }
+            ProcessingLog(model: model)
             Divider()
             footer
         }
         .frame(minWidth: 920, minHeight: 610)
-        .sheet(isPresented: $model.showInstallHelp) { InstallationView(model: model) }
+        .sheet(isPresented: $model.showInstallHelp, onDismiss: model.installationDismissed) {
+            InstallationView(model: model)
+        }
         .toolbar {
             ToolbarItemGroup {
                 Menu {
@@ -165,5 +156,24 @@ struct ContentView: View {
                 }
             }
         }.padding(20)
+    }
+}
+
+private struct ProcessingLog: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        if !model.logText.isEmpty {
+            Divider()
+            DisclosureGroup(isExpanded: $model.showLog) {
+                ScrollView {
+                    Text(model.logText).font(.system(size: 11, design: .monospaced))
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                }
+                .frame(height: 150).background(.background)
+                HStack { Spacer(); Button("Save Log…", action: model.saveLog).controlSize(.small) }
+            } label: { Label("Processing log", systemImage: "text.alignleft").font(.callout) }
+            .padding(.horizontal, 20).padding(.vertical, 8)
+        }
     }
 }

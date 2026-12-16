@@ -33,16 +33,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 @main
 struct SteFiApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    @StateObject private var model = AppModel()
+    @State private var model = AppModel()
     var body: some Scene {
         Window("SteFi", id: "main") {
             ContentView(model: model)
-                .onAppear {
+                .task {
                     delegate.model = model
-                    DispatchQueue.main.async {
-                        NSApp.windows.first { $0.title == "SteFi" }?.delegate = delegate
-                        model.begin()
-                    }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    NSApp.windows.first { $0.title == "SteFi" }?.delegate = delegate
+                    model.begin()
                 }
         }
         .defaultSize(width: 1080, height: 740)

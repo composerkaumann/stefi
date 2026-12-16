@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 struct InstallationView: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
     @State private var copied = ""
     private let installer = #"/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)""#
     private let shellenv = #"eval "$(/opt/homebrew/bin/brew shellenv)""#

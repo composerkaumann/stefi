@@ -1,4 +1,4 @@
-import SwiftUI
+import Observation
 import AppKit
 import StereoCore
 
@@ -13,34 +13,36 @@ struct MovieRow: Identifiable {
 }
 
 @MainActor
-final class AppModel: ObservableObject {
-    @Published var folder: URL?
-    @Published var rows: [MovieRow] = []
-    @Published var busy = false
-    @Published var scanning = false
-    @Published var cancelling = false
-    @Published var status = "Choose a folder to get started."
-    @Published var fraction = 0.0
-    @Published var logText = ""
-    @Published var showLog = false
-    @Published var inspected = 0
-    @Published var alreadyReady = 0
-    @Published var showInstallHelp = false
-    @Published var installStatus = ""
-    @Published var statistics = ProcessingStats()
-    @Published var processingPhase: ProcessingPhase = .processing
-    @Published var currentDuration = 0.0
-    @Published var currentNumber = 0
-    @Published var totalJobs = 0
-    @Published var jobStarted: Date?
-    @Published var jobFinished: Date?
-    @Published var activeJobID: String?
-    @Published var lastJobOutcome = ""
-    @Published var tools: ToolPaths? = ToolPaths.discover(custom: UserDefaults.standard.string(forKey: "ToolDirectory"))
-    private var token: CancellationToken?
-    private var activeTask: Task<Void, Never>?
-    private var prompted = false
-    var onIdle: (() -> Void)?
+@Observable
+final class AppModel {
+    var folder: URL?
+    var rows: [MovieRow] = []
+    var busy = false
+    var scanning = false
+    var cancelling = false
+    var status = "Choose a folder to get started."
+    var fraction = 0.0
+    var logText = ""
+    var showLog = false
+    var inspected = 0
+    var alreadyReady = 0
+    var showInstallHelp = false
+    var installStatus = ""
+    var statistics = ProcessingStats()
+    var processingPhase: ProcessingPhase = .processing
+    var currentDuration = 0.0
+    var currentNumber = 0
+    var totalJobs = 0
+    var jobStarted: Date?
+    var jobFinished: Date?
+    var activeJobID: String?
+    var lastJobOutcome = ""
+    var tools: ToolPaths? = ToolPaths.discover(custom: UserDefaults.standard.string(forKey: "ToolDirectory"))
+    @ObservationIgnored private var token: CancellationToken?
+    @ObservationIgnored private var activeTask: Task<Void, Never>?
+    @ObservationIgnored private var prompted = false
+    @ObservationIgnored private var resumeAfterInstallation = false
+    @ObservationIgnored var onIdle: (() -> Void)?
 
     var pending: [MovieRow] { rows.filter { $0.output == nil } }
     var selected: [MovieRow] { pending.filter(\.checked) }
@@ -52,7 +54,7 @@ final class AppModel: ObservableObject {
               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         guard !prompted else { return }
         prompted = true
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         if tools == nil { missingToolsAlert() }
         else { chooseFolder() }
     }
@@ -74,13 +76,16 @@ final class AppModel: ObservableObject {
             return
         }
         installStatus = "FFmpeg and ffprobe found."
-        showInstallHelp = false
         status = "FFmpeg is ready. Choose a video folder."
-        // Let the installation sheet dismiss before presenting a folder panel.
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(300))
-            if folder == nil { chooseFolder() } else { scan() }
-        }
+        resumeAfterInstallation = true
+        if showInstallHelp { showInstallHelp = false }
+        else { installationDismissed() }
+    }
+
+    func installationDismissed() {
+        guard resumeAfterInstallation else { return }
+        resumeAfterInstallation = false
+        if folder == nil { chooseFolder() } else { scan() }
     }
 
     func chooseFolder() {
@@ -154,7 +159,9 @@ final class AppModel: ObservableObject {
     }
 
     func selectAll(_ value: Bool) {
-        for i in rows.indices where rows[i].output == nil { rows[i].checked = value }
+        var updated = rows
+        for i in updated.indices where updated[i].output == nil { updated[i].checked = value }
+        rows = updated
     }
 
     func run(all: Bool) {
@@ -240,7 +247,7 @@ final class AppModel: ObservableObject {
     }
     func appendLog(_ value: String) {
         logText += value
-        if logText.count > 120_000 { logText = String(logText.suffix(100_000)) }
+        if logText.utf8.count > 120_000 && logText.count > 120_000 { logText = String(logText.suffix(100_000)) }
     }
     func reveal(_ url: URL) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     func saveLog() {
