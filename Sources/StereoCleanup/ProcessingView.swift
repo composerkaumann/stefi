@@ -1,6 +1,9 @@
 import SwiftUI
 import StereoCore
 
+/// Aktiivse faili ja kogu järjekorra edenemine. Ajajoon värskendab kulunud aega
+/// ka siis, kui FFmpeg ei saada uut teadet. Pärast töö lõppu jääb kell seisma
+/// mudelis salvestatud lõpetamisajal.
 struct ProcessingView: View {
     let model: AppModel
 
@@ -9,6 +12,8 @@ struct ProcessingView: View {
             let stats = model.statistics
             let elapsed = (model.jobFinished ?? context.date).timeIntervalSince(model.jobStarted ?? context.date)
             let fileFraction = stats.fraction(duration: model.currentDuration)
+            // Meedia lõppu jõudmine ei tähenda veel valmis faili. Viimane protsent jääb
+            // kontrollimise ja salvestamise jaoks, kuni mudel kinnitab töö õnnestumist.
             let finished = !model.busy && model.lastJobOutcome == "Created & verified"
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -49,6 +54,7 @@ struct ProcessingView: View {
         }
     }
 
+    /// Paigutab ühesuguse ülesehitusega näidud võrdse laiusega veergudesse.
     private func metric(_ title: String, value: String, note: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.caption).foregroundStyle(.secondary)
@@ -57,10 +63,14 @@ struct ProcessingView: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// Null või puuduv töötlemiskiirus ei võimalda kiirust hinnata. Kriips eristab
+    /// puuduvat mõõtmist tegelikust arvulisest väärtusest.
     private func positive(_ value: Double?, suffix: String) -> String {
         guard let value, value.isFinite, value > 0 else { return "—" }
         return value.formatted(.number.precision(.fractionLength(1))) + suffix
     }
+    /// Kuvab kestuse kujul minutid ja sekundid, pikemal juhul ka tunnid.
+    /// Kontrollib väärtuse piire enne ujukomaarvu teisendamist täisarvuks.
     private func time(_ value: Double?) -> String {
         guard let value, value.isFinite, value >= 0, value < 3_155_760_000 else { return "—" }
         let seconds = Int(value)

@@ -1,6 +1,8 @@
 import SwiftUI
 import AppKit
 
+/// Näitab kasutajale väliste tööriistade paigaldamise samme. SteFi avab soovi korral
+/// Terminali ja kopeerib käsu lõikelauale. Käsu käivitamine jääb kasutaja otsustada.
 struct InstallationView: View {
     let model: AppModel
     @State private var copied = ""
@@ -39,6 +41,8 @@ struct InstallationView: View {
         }.padding(26).frame(width: 680)
     }
 
+    /// Ühe sammu juures kuvatav käsk ja lõikelauale saadetav tekst pärinevad samast
+    /// väärtusest. `copied` märgib, millist käsku kasutaja viimati kopeeris.
     private func step(_ title: String, detail: String, command: String) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(title).font(.headline)

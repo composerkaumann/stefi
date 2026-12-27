@@ -1,10 +1,15 @@
 import SwiftUI
 import AppKit
 
+/// Vahendab AppKiti akna sulgemise ja rakendusest väljumise sündmusi.
+/// Nõrk viide jätab mudeli eluea haldamise SwiftUI rakendusele.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     weak var model: AppModel?
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// Aktiivse töö korral saab kasutaja väljumisest loobuda või paluda peatamist.
+    /// `terminateLater` jätab rakenduse tööle, kuni mudel annab pärast koristamist
+    /// AppKitile lõpliku vastuse.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model, model.busy else { return .terminateNow }
         let alert = NSAlert()
@@ -16,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.stop()
         return .terminateLater
     }
+    /// Akna sulgemine küsib luba eraldi. Aktiivse töö ajal lükkame esimese sulgemise
+    /// tagasi ja kordame seda pärast peatamist, kui mudel on taas jõude.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard let model, model.busy else { return true }
         let alert = NSAlert()
@@ -30,6 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
+/// Ühe aknaga rakendus. Aken ja menüükäsud kasutavad sama mudelit, nii et
+/// klaviatuuri otseteed järgivad samu tööoleku piiranguid nagu akna nupud.
 @main
 struct SteFiApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
@@ -39,6 +48,7 @@ struct SteFiApp: App {
             ContentView(model: model)
                 .task {
                     delegate.model = model
+                    // Anname SwiftUI-le võimaluse aken luua enne AppKiti delegaadi sidumist.
                     await Task.yield()
                     guard !Task.isCancelled else { return }
                     NSApp.windows.first { $0.title == "SteFi" }?.delegate = delegate

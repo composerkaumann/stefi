@@ -3,7 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 import StereoCore
 
-// SwiftUI may retain a control during removal. Its binding must outlive the list entry.
+// SwiftUI võib eemaldatud rea juhtelemente veel kasutada. Seetõttu on igal real oma objekt.
 @Observable
 final class MovieRow: Identifiable {
     init(candidate: MediaCandidate) {
@@ -19,11 +19,18 @@ final class MovieRow: Identifiable {
     var id: String { candidate.id }
 }
 
+/// Rakenduse vaadete ühine olek. Kõik kasutajaliidese muudatused tehakse pealõimel.
+/// Skannimine ja teisendamine töötavad taustal ning edastavad siia väärtusi.
+/// `busy` välistab teise töö alustamise enne eelmise töö lõplikku koristamist.
 @MainActor
 @Observable
 final class AppModel {
     var folder: URL?
+    /// Eraldi lisatud failid säilivad ka kausta kordusskannimisel. Need võivad pärineda
+    /// mitmest kaustast, mistõttu üksnes `folder` ei kirjelda kogu tööloendit.
     private(set) var addedFiles: [URL] = []
+    // Lisamisel jätame vahele juba uuritud teed. Kordusskannimisel kasutame eraldi
+    // eemaldatud teede hulka, et kasutaja peidetud videod ei ilmuks tagasi.
     @ObservationIgnored private var scannedPaths = Set<String>()
     @ObservationIgnored private var removedPaths = Set<String>()
     var hasInputs: Bool { folder != nil || !addedFiles.isEmpty }
@@ -54,12 +61,16 @@ final class AppModel {
     @ObservationIgnored private var resumeAfterInstallation = false
     @ObservationIgnored var onIdle: (() -> Void)?
 
+    /// Töötlemata ja ebaõnnestunud read jäävad uueks katseks kättesaadavaks.
+    /// Eduka väljundiga rida jääb nähtavaks, kuid ei kuulu enam tööjärjekorda.
     var pending: [MovieRow] { rows.filter { $0.output == nil } }
     var selected: [MovieRow] { pending.filter(\.checked) }
     var copyCount: Int { pending.filter { AudioPolicy.canCopy($0.candidate.selected) }.count }
 
+    /// Käivitub akna ilmumisel üks kord. Failide valik jääb kasutaja algatada.
+    /// Puuduvate tööriistade korral pakutakse paigaldusjuhendit.
     func begin() {
-        // Hosted Xcode unit tests must not present interactive folder/tool panels.
+        // Xcode’i testides ei tohi interaktiivne dialoog testide käiku peatada.
         guard NSClassFromString("XCTestCase") == nil,
               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         guard !prompted else { return }
@@ -78,6 +89,8 @@ final class AppModel {
         if panel.runModal() == .alertFirstButtonReturn { showInstallHelp = true }
     }
 
+    /// Kontrollib pärast paigaldamist uuesti mõlema käsureaprogrammi olemasolu.
+    /// Juhendist käivitades ootame enne võimalikku skannimist selle sulgumist.
     func checkTools() {
         tools = ToolPaths.discover(custom: UserDefaults.standard.string(forKey: "ToolDirectory"))
         guard tools != nil else {
@@ -91,12 +104,15 @@ final class AppModel {
         else { installationDismissed() }
     }
 
+    /// Jätkab ainult eduka tööriistakontrolli järel. Juhendi tavaline sulgemine
+    /// ei tohi olemasolevat valikut uue skannimisega tühistada.
     func installationDismissed() {
         guard resumeAfterInstallation else { return }
         resumeAfterInstallation = false
         if hasInputs { scan() }
     }
 
+    /// Alustab valitud kaustast uut tööloendit. Valiku katkestamine jätab vana loendi alles.
     func chooseFolder() {
         guard !busy else { return }
         guard tools != nil else { missingToolsAlert(); return }
@@ -112,6 +128,8 @@ final class AppModel {
         }
     }
 
+    /// Lubab failidialoogis mitmikvalikut. Laiendifilter lähtub samast loendist,
+    /// mida mootor kasutab ka Finderist lohistatud failide puhul.
     func chooseFiles() {
         guard !busy else { return }
         guard tools != nil else { missingToolsAlert(); return }
@@ -126,11 +144,15 @@ final class AppModel {
         if panel.runModal() == .OK { addFiles(panel.urls) }
     }
 
+    /// Failidialoog ja lohistamine kasutavad sama lisamisteed, et duplikaatide
+    /// käsitlus ja olemasolevate valikute säilitamine oleksid ühesugused.
     func addFiles(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         scan(folder: nil, files: urls, appending: true)
     }
 
+    /// Salvestab valitud kataloogi eelistustesse alles siis, kui mõlemad tööriistad
+    /// on käivitatavad. Kataloogi vahetamisel analüüsitakse olemasolevat loendit uuesti.
     func chooseTools() {
         guard !busy else { return }
         let panel = NSOpenPanel()
@@ -148,11 +170,16 @@ final class AppModel {
         }
     }
 
+    /// Värskendab praegusi sisendeid. Edukas kordusskannimine loob värsked read
+    /// ilma linnukesteta, kuid mäletab kasutaja eemaldatud faile.
     func scan() {
         guard hasInputs else { return }
         scan(folder: folder, files: addedFiles, appending: false, rescan: true)
     }
 
+    /// Ühine töövoog uuele kaustale, failide lisamisele ja kordusskannimisele.
+    /// `appending` säilitab senised reaobjektid ning nende helirajavalikud.
+    /// `rescan` säilitab eemaldamised. Uue kausta avamine alustab puhtalt.
     private func scan(folder directory: URL?, files: [URL], appending: Bool, rescan: Bool = false) {
         guard !busy else { return }
         let excluded = appending ? scannedPaths : (rescan ? removedPaths : [])
@@ -170,7 +197,7 @@ final class AppModel {
         let engine = CleanupEngine(tools: tools)
         activeTask = Task { [self] in
             do {
-                // Only the most recent scan position matters if the UI is busy.
+                // Kui vaade ei jõua iga teadet kuvada, piisab viimasest skannimispositsioonist.
                 let (updates, sender) = AsyncStream<(String, Int, Int)>.makeStream(bufferingPolicy: .bufferingNewest(1))
                 let worker = Task.detached(priority: .userInitiated) {
                     defer { sender.finish() }
@@ -183,6 +210,8 @@ final class AppModel {
                     status = "Scanning \(current)/\(total): \(name)"
                     fraction = Double(current) / Double(max(1, total))
                 }
+                // Muudame loendit alles pärast taustatöö lõppu. Kui kasutaja katkestas töö
+                // viimase edenemisteate ajal, jääb senine nimekiri alles.
                 let result = try await worker.value
                 try cancellation.check()
                 if appending {
@@ -223,12 +252,14 @@ final class AppModel {
         }
     }
 
+    /// Eemaldab rea tunnuse järgi. Viimase rea eemaldamisel taastame sama algvaate
+    /// nagu kogu loendi tühjendamisel. Sisendit ja valminud väljundit kettalt ei kustutata.
     func removeFromList(_ id: MovieRow.ID) {
         guard !busy, let index = rows.firstIndex(where: { $0.id == id }) else { return }
         let path = rows.remove(at: index).candidate.url.standardizedFileURL.path
         addedFiles.removeAll { $0.standardizedFileURL.path == path }
         scannedPaths.remove(path)
-        // A rescan enumerates the folder again. Explicit imports can restore excluded files.
+        // Kausta uuesti lugedes jätame eemaldatud faili vahele. Käsitsi saab selle tagasi lisada.
         if folder != nil { removedPaths.insert(path) }
         inspected = max(0, inspected - 1)
         if rows.isEmpty {
@@ -238,6 +269,8 @@ final class AppModel {
         }
     }
 
+    /// Lähtestab aktiivse failivaliku ja edenemise kuva. Logi peidetakse, kuid selle
+    /// sisu jääb mällu, kuni uus loend selle lähtestab.
     func clearAll() {
         guard !busy else { return }
         rows.removeAll()
@@ -254,10 +287,14 @@ final class AppModel {
         showLog = false
     }
 
+    /// Muudab ainult töötlemata ridade linnukesi. Failid ja helirajavalikud säilivad.
     func selectAll(_ value: Bool) {
         for row in rows where row.output == nil { row.checked = value }
     }
 
+    /// Fikseerib töö algul failid ja nende helirajad. `all` hõlmab kõiki ootel ridu,
+    /// vastasel juhul lähevad järjekorda ainult märgitud read. Faile töödeldakse
+    /// ükshaaval. Ühe faili viga lubab jätkata, kasutaja katkestus peatab järjekorra.
     func run(all: Bool) {
         guard !busy, let tools else { return }
         let jobs = (all ? pending : selected).map(\.candidate)
@@ -267,8 +304,8 @@ final class AppModel {
         totalJobs = jobs.count
         activeTask = Task { [self] in
             var completed = 0, failed = 0
-            // Prevent idle system sleep during an active conversion; closing the
-            // laptop or manually sleeping the Mac can still suspend the work.
+            // Väldime töö ajal automaatset unerežiimi. Sülearvuti kaane sulgemine
+            // või käsitsi unerežiimi valimine võib töö siiski peatada.
             let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Converting selected video audio")
             defer { ProcessInfo.processInfo.endActivity(activity) }
             for (position, job) in jobs.enumerated() {
@@ -305,6 +342,8 @@ final class AppModel {
         }
     }
 
+    /// Taustatöö teated liiguvad ühes voos. Nii saab vaade enne järgmise faili algust
+    /// rakendada eelmise faili viimased näidud, etapimuutused ja logiread.
     private enum JobUpdate: Sendable {
         case progress(Double)
         case statistics(ProcessingStats)
@@ -312,9 +351,11 @@ final class AppModel {
         case log(String)
     }
 
+    /// Seob ühe faili sünkroonse töötluse asünkroonse kasutajaliidesega.
+    /// Saatja suletakse ka vea korral, vastasel juhul jääks vastuvõtja järgmist teadet ootama.
     private func convert(_ job: MediaCandidate, using engine: CleanupEngine, token: CancellationToken,
                          position: Int, count: Int) async throws -> URL {
-        // Drain callbacks before applying the result, including when conversion throws.
+        // Loeme teated lõpuni ka siis, kui taustatöö lõpeb veaga.
         let (updates, sender) = AsyncStream<JobUpdate>.makeStream()
         let worker = Task.detached(priority: .userInitiated) {
             defer { sender.finish() }
@@ -326,6 +367,8 @@ final class AppModel {
         }
         for await update in updates {
             switch update {
+            // Igal failil on koguedenemisest võrdne osa sõltumata faili suurusest.
+            // `position` tähistab juba läbitud failide arvu ja `value` aktiivse faili osa.
             case .progress(let value):
                 fraction = (Double(position) + value) / Double(count)
             case .statistics(let stats):
@@ -342,7 +385,10 @@ final class AppModel {
         return try await worker.value
     }
 
+    /// Esitab peatamissoovi. `busy` jääb kehtima seni, kuni töö ise lõpetab.
     func stop() { cancelling = true; status = "Stopping safely…"; token?.cancel() }
+    /// Vabastab tööga seotud oleku enne akna sulgemise või rakendusest väljumise jätkamist.
+    /// Salvestatud jätkutegevus eemaldatakse enne väljakutset, et see täituks vaid korra.
     private func finish() {
         if jobStarted != nil { jobFinished = Date() }
         busy = false; scanning = false; cancelling = false; token = nil; activeTask = nil
@@ -352,11 +398,14 @@ final class AppModel {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
         rows[index].state = value; rows[index].error = error
     }
+    /// Piirab kuvatava logi pikkust. Piiri ületamisel jäetakse alles viimased 100 000
+    /// märki, et iga järgmine teade ei nõuaks kohe uut kärpimist.
     func appendLog(_ value: String) {
         logText += value
         if logText.utf8.count > 120_000 && logText.count > 120_000 { logText = String(logText.suffix(100_000)) }
     }
     func reveal(_ url: URL) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    /// Salvestab kasutaja valitud kohta parajasti mälus oleva logiosa.
     func saveLog() {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "SteFi.log"

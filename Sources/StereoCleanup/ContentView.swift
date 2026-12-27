@@ -1,6 +1,8 @@
 import SwiftUI
 import StereoCore
 
+/// SteFi põhiaken. Tööriistade olemasolu, skannimise olek ja ridade arv määravad,
+/// kas kuvatakse paigaldusjuhist, avavaadet või töödeldavate videote loendit.
 struct ContentView: View {
     @Bindable var model: AppModel
 
@@ -61,6 +63,8 @@ struct ContentView: View {
         }
         .frame(minWidth: 920, minHeight: 610)
         .contentShape(Rectangle())
+        // Kogu akna sisuala võtab faile vastu ka siis, kui loendis on juba ridu.
+        // Aktiivse töö ajal ei saa lohistamisega järjekorda muuta.
         .dropDestination(for: URL.self, isEnabled: !model.busy && model.tools != nil) { urls, _ in
             model.addFiles(urls)
         }
@@ -93,6 +97,8 @@ struct ContentView: View {
         }
     }
 
+    /// Ühe kausta puhul näitab selle asukohta. Eri kaustadest lisatud videote puhul
+    /// kuvatakse asukoht igal real eraldi, et samanimelisi faile saaks eristada.
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
@@ -137,6 +143,9 @@ struct ContentView: View {
         }.padding(.horizontal, 20).padding(.vertical, 14)
     }
 
+    /// Reanumber on ainult kuvamiseks. Märkeruut ja heliraja valik seotakse otse
+    /// reaobjektiga. SwiftUI võib neid seoseid lugeda ka pärast rea eemaldamist,
+    /// kui algne massiiviindeks osutab juba teisele videole või on kehtetu.
     private func movieRow(index: Int, row: MovieRow) -> some View {
         @Bindable var row = row
         return HStack(alignment: .top, spacing: 12) {
@@ -202,6 +211,8 @@ struct ContentView: View {
             .accessibilityElement(children: .contain)
     }
 
+    /// Skannimisel kuvatakse läbivaadatud failide osakaalu. Teisendamisel eristatakse
+    /// aktiivse faili ja kogu järjekorra edenemist. Lõpptulemus jääb pärast tööd nähtavaks.
     private var footer: some View {
         VStack(spacing: 10) {
             if model.scanning { ProgressView(value: model.fraction).progressViewStyle(.linear) }
@@ -239,6 +250,8 @@ struct ContentView: View {
     }
 }
 
+/// Loeb sageli muutuvat logiteksti eraldi vaates, et iga uus logirida ei nõuaks
+/// filmiloendi uuesti koostamist. Avatud logi jätab ruumi töötlusnäitudele.
 private struct ProcessingLog: View {
     @Bindable var model: AppModel
 
