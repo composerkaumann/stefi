@@ -4,6 +4,8 @@
 
 import Foundation
 
+/// Väliste tööriistade paar. ffprobe loeb faili kirjeldust ja ffmpeg töötleb vooge.
+/// Mõlemad peavad olema samas kaustas käivitatavad, et SteFi ei segaks eri paigaldusi.
 public struct ToolPaths: Sendable {
     public let ffmpeg: URL
     public let ffprobe: URL
@@ -14,6 +16,9 @@ public struct ToolPaths: Sendable {
     public var available: Bool {
         FileManager.default.isExecutableFile(atPath: ffmpeg.path) && FileManager.default.isExecutableFile(atPath: ffprobe.path)
     }
+    /// Eelistab kasutaja määratud kausta. Finderist avatud rakenduse PATH võib erineda
+    /// Terminali omast, mistõttu kontrollitakse ka Homebrew tavapäraseid asukohti.
+    /// Testides saab vaikimisi otsinguteed asendada parameetriga `searchDirectories`.
     public static func discover(custom: String? = nil, searchDirectories: [String]? = nil) -> ToolPaths? {
         var dirs = [URL]()
         if let custom, !custom.isEmpty { dirs.append(URL(fileURLWithPath: custom)) }
@@ -24,6 +29,9 @@ public struct ToolPaths: Sendable {
     }
 }
 
+/// Ühe skannimise koondtulemus. `files` sisaldab ka juba sobivaid ja lugemisveaga
+/// faile, et sama faili uuesti lisades ei käivitataks kohe uut analüüsi.
+/// `candidates` sisaldab ainult neid ridu, mida kasutaja saab töödelda.
 public struct ScanResult: Sendable {
     public var candidates: [MediaCandidate] = []
     public fileprivate(set) var files: [URL] = []
@@ -32,10 +40,15 @@ public struct ScanResult: Sendable {
     public var warnings: [String] = []
 }
 
+/// Skannib sisendeid ja loob ühe valitud helirajaga väljundi.
+/// Failitoimingud ja väliste protsesside ootamine on sünkroonsed. Kasutajaliides
+/// käivitab need taustal ja võtab edenemisteated vastu eraldi.
 public struct CleanupEngine: Sendable {
     public let tools: ToolPaths
     public init(tools: ToolPaths) { self.tools = tools }
 
+    /// Küsib ainult valikuks ja kontrolliks vajalikud väljad. Voo indeksit kasutatakse
+    /// hiljem FFmpegi kaardistuses, mitte heliradade massiivi asukohana.
     public func probe(_ url: URL, token: CancellationToken) throws -> MediaProbe {
         let result = try ProcessRunner.run(tools.ffprobe, [
             "-v", "error", "-show_entries",
@@ -46,11 +59,16 @@ public struct CleanupEngine: Sendable {
         return try JSONDecoder().decode(MediaProbe.self, from: result.stdout)
     }
 
+    /// Skannib ühe kausta vahetuid faile. Alamkaustade sisu ei avata.
     public func scan(_ directory: URL, token: CancellationToken,
                      progress: @Sendable (String, Int, Int) -> Void = { _, _, _ in }) throws -> ScanResult {
         try scan(folder: directory, additionalFiles: [], token: token, progress: progress)
     }
 
+    /// Ühendab nime järgi järjestatud kaustasisu ja eraldi valitud failid.
+    /// `excluding` sisaldab standarditud failiteid. Olenevalt toimingust tähistavad
+    /// need juba lisatud faile või loendist käsitsi eemaldatud ridu.
+    /// Ühe faili lugemisviga jääb hoiatuseks, katkestamine lõpetab kogu skannimise.
     public func scan(folder: URL?, additionalFiles: [URL], excluding: Set<String> = [],
                      token: CancellationToken,
                      progress: @Sendable (String, Int, Int) -> Void = { _, _, _ in }) throws -> ScanResult {
@@ -61,6 +79,8 @@ public struct CleanupEngine: Sendable {
                 .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         }
         inputs += additionalFiles
+        // Esimene esinemine määrab järjekorra. Eri kaustade samanimelised failid
+        // jäävad eraldi, sest võrdleme täielikke teid.
         var seen = excluding
         var files: [URL] = []
         for url in inputs {
@@ -93,6 +113,10 @@ public struct CleanupEngine: Sendable {
         return result
     }
 
+    /// Koostab ühe protsessikäivituse argumendid. Iga tee on eraldi argument, seega
+    /// ei tõlgenda käsukest failinimes olevaid tühikuid ega erimärke.
+    /// `-n` keelab ülekirjutamise. Küsimärk lubab puuduva valikulise vooliigi vahele
+    /// jätta, kuid valitud heliraja puudumine peab töötlemise peatama.
     public static func arguments(for candidate: MediaCandidate, temporary: URL, repairTimestamps: Bool = false) -> [String] {
         let stream = candidate.selected
         var args = ["-hide_banner", "-nostdin", "-n"]
@@ -100,10 +124,12 @@ public struct CleanupEngine: Sendable {
         args += ["-progress", "pipe:1", "-stats_period", "0.5", "-nostats", "-i", candidate.url.path,
             "-map", "0:v?", "-map", "0:\(stream.index)", "-map", "0:s?", "-map", "0:d?", "-map", "0:t?",
             "-map_metadata", "0", "-map_chapters", "0"]
+        // Üldine copy säilitab kõik kaardistatud vood. Kui heli vajab teisendust,
+        // määrame ülejäänud liikidele kopeerimise eraldi, et videot ei kodeeritaks uuesti.
         if AudioPolicy.canCopy(stream) { args += ["-c", "copy"] }
         else {
-            // Mix in floating point before limiting. Leave AAC headroom without
-            // makeup gain and compensate for the limiter's lookahead delay.
+            // Segame kanalid ujukomaarvudena enne piiramist. Automaatne võimendus jääb
+            // välja, et säilitada AAC jaoks varu. Kompenseerime piiraja tekitatud viivituse.
             let mix = "aformat=sample_fmts=fltp:channel_layouts=stereo"
             let limiter = "alimiter=limit=0.85:level=0:latency=1"
             args += ["-filter:a:0", mix + "," + limiter,
@@ -114,8 +140,9 @@ public struct CleanupEngine: Sendable {
         return args
     }
 
-    /// Timestamp repair must not change compressed video/subtitle packets or
-    /// copied audio. Hash the complete mapped stream payloads, independent of PTS/DTS.
+    /// Võrdleb pärast ajatemplite parandamist tihendatud voogude sisu. Terve faili
+    /// räsi muutuks ka siis, kui muutus üksnes konteiner või pakettide ajastus.
+    /// AAC-ks teisendatud heli baidid erinevad ootuspäraselt ja jäävad võrdlusest välja.
     func verifyCopiedStreams(_ candidate: MediaCandidate, output: URL, token: CancellationToken) throws {
         func hashes(_ url: URL, original: Bool) throws -> Data {
             var args = ["-v", "error", "-nostdin", "-i", url.path, "-map", "0:v?", "-map", "0:s?"]
@@ -134,6 +161,9 @@ public struct CleanupEngine: Sendable {
         }
     }
 
+    /// Kontrollib, kas väljund vastab valitud helirajale ja sisendi voogude struktuurile.
+    /// Võrdleb ka peatükkide arvu. See kontroll üksi ei tõenda iga paketi säilimist
+    /// ega heli ja pildi täpset sünkrooni.
     public static func validate(_ output: MediaProbe, against candidate: MediaCandidate) throws {
         guard output.audio.count == 1, let audio = output.audio.first, !audio.isCommentary, AudioPolicy.canCopy(audio) else {
             throw CleanupError.message("Validation failed: output must contain exactly one compatible mono or stereo stream.")
@@ -149,7 +179,7 @@ public struct CleanupEngine: Sendable {
             let after = output.streams.filter { $0.codec_type == type }.map(\.codec)
             guard before == after else { throw CleanupError.message("Validation failed: \(type) stream count or codecs changed.") }
         }
-        // Container duration can legitimately shrink when a longer audio track is removed.
+        // Pikema heliraja eemaldamisel võib konteiner lüheneda ka puutumata video korral.
         let sourceVideo = candidate.probe.streams.filter { $0.codec_type == "video" }
         let outputVideo = output.streams.filter { $0.codec_type == "video" }
         for (source, saved) in zip(sourceVideo, outputVideo) {
@@ -163,6 +193,10 @@ public struct CleanupEngine: Sendable {
         }
     }
 
+    /// Loob kontrollitud väljundi sisendfaili kõrvale. Tööjärjekord on oluline.
+    /// Esmalt kontrollitakse skannimisel talletatud failiandmeid, seejärel luuakse
+    /// ajutine väljund ja kontrollitakse seda enne lõpliku nime andmist.
+    /// Tagastab väljundi URL-i alles pärast edukat salvestamist.
     public func convert(_ candidate: MediaCandidate, allowMKV: Bool, token: CancellationToken,
                         progress: @escaping @Sendable (Double) -> Void = { _ in },
                         statistics: @escaping @Sendable (ProcessingStats) -> Void = { _ in },
@@ -181,14 +215,16 @@ public struct CleanupEngine: Sendable {
         guard candidate.selected.rate > 0 else { throw CleanupError.message("Unknown source sample rate. No conversion performed.") }
         let scratch = candidate.url.deletingLastPathComponent().appendingPathComponent(".stereo-cleanup-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        // Keep a verified result if final publication fails, avoiding a costly
-        // re-encode after a disconnected share or another filesystem failure.
+        // Salvestusvea korral hoiame kontrollitud faili alles, et võrguühenduse
+        // taastumisel ei peaks kasutaja kogu filmi heli uuesti kodeerima.
         var keepVerifiedResult = false
         defer { if !keepVerifiedResult { try? FileManager.default.removeItem(at: scratch) } }
         var temporary = scratch.appendingPathComponent("output").appendingPathExtension(output.pathExtension)
         log("\n\(candidate.url.lastPathComponent)\nSource: \(candidate.selected.label)\nOutput: \(output.lastPathComponent)\n")
         phase(.processing)
         let policy = TimestampRepairPolicy()
+        // Iga katse alustab tühja statistikaplokiga. Mõlema katse veateated läbivad
+        // pooliku sisendi kontrolli, ka siis, kui protsess lõpetab veakoodita.
         func attempt(repairTimestamps: Bool, diagnostics: RetryDiagnostics? = nil) throws -> ProcessResult {
             let parser = ProgressParser()
             let result = try ProcessRunner.run(tools.ffmpeg, Self.arguments(for: candidate, temporary: temporary, repairTimestamps: repairTimestamps), token: token,
@@ -208,12 +244,14 @@ public struct CleanupEngine: Sendable {
         }
         var result = try attempt(repairTimestamps: false)
         var repairedTimestamps = false
+        // Korduskatse on ühekordne. Uus failinimi ja sama sisendi korduskontroll
+        // välistavad esimese katse pooliku väljundi kasutamise teise katse tulemusena.
         if policy.shouldRetry(status: result.status) {
             try token.check()
             guard candidate.stamp == (try FileStamp.read(candidate.url)) else {
                 throw CleanupError.message("Source changed before timestamp retry. Please rescan.")
             }
-            // This is only our failed output inside a uniquely created scratch folder.
+            // Eemaldame ainult selle katse väljundi töö jaoks loodud ajutisest kaustast.
             if FileSafety.exists(temporary) { try FileManager.default.removeItem(at: temporary) }
             temporary = scratch.appendingPathComponent("output-timestamp-retry").appendingPathExtension(output.pathExtension)
             log("\nRetrying once with video timestamp correction. Video and subtitles are still copied; decoded audio errors remain fatal.\n")
@@ -250,6 +288,8 @@ public struct CleanupEngine: Sendable {
             try FileSafety.publish(temporary, to: output, token: token, log: log)
         } catch {
             try token.check()
+            // Kui salvestamine ebaõnnestus, saab kasutaja kontrollitud koopia logis
+            // näidatud asukohast taastada. Katkestuse korral viskab eelnev kontroll vea.
             keepVerifiedResult = true
             throw CleanupError.message("\(error.localizedDescription)\nCompleted and verified file kept at: \(temporary.path)")
         }

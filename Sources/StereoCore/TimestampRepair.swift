@@ -1,6 +1,7 @@
 import Foundation
 
-/// Keep the retry decision independent of the bounded stderr log.
+/// Talletab diagnostika põhjal otsustamiseks vajalikud tunnused kohe ridade saabudes.
+/// Lukk kaitseb lugeja kirjutatud olekut. Hilisem edukas teade ei tühista varasemat viga.
 final class TimestampRepairPolicy: @unchecked Sendable {
     private let lock = NSLock()
     private var videoTimestampError = false
@@ -13,7 +14,7 @@ final class TimestampRepairPolicy: @unchecked Sendable {
         let lower = line.lowercased()
         lock.lock()
         defer { lock.unlock() }
-        // Demuxers can report an incomplete input yet return success, even with -xerror.
+        // Ka -xerror korral võib FFmpeg teatada enneaegsest lõpust ainult logis.
         let message = lower.trimmingCharacters(in: .whitespacesAndNewlines)
         if message.hasPrefix("[") || message == "file ended prematurely" || message == "unexpected end of file" {
             if message.contains("file ended prematurely") || message.contains("unexpected end of file")
@@ -27,6 +28,8 @@ final class TimestampRepairPolicy: @unchecked Sendable {
         if Self.exclusions.contains(where: lower.contains) { unrelatedError = true }
     }
 
+    /// Kontrollitakse pärast mõlemat katset ka eduka väljumiskoodi korral.
+    /// Tuvastatavad juhtumid sõltuvad sellest, millise teate FFmpeg väljastab.
     func checkCompleteness() throws {
         lock.lock()
         defer { lock.unlock() }
@@ -35,6 +38,8 @@ final class TimestampRepairPolicy: @unchecked Sendable {
         }
     }
 
+    /// Lubab korduskatse ainult siis, kui kopeeritava video dekodeerimisajatemplid
+    /// ei kasva nõutud järjekorras. Heli- ja failisüsteemivigu sel viisil ei parandata.
     func shouldRetry(status: Int32) -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -42,9 +47,9 @@ final class TimestampRepairPolicy: @unchecked Sendable {
     }
 }
 
-/// FFmpeg's level-prefixed log lets us keep rejecting other errors even during
-/// the one timestamp-tolerant retry. Probe-time messages predate strict processing
-/// in FFmpeg as well; only errors after stream mapping are collected here.
+/// Korduskatsel lubatakse FFmpegil parandada video ajastust. Töötlemise algust
+/// tähistab voogude kaardistus. Muude voogude ajaparandused ja veataseme teated
+/// katkestavad tulemuse vastuvõtmise ka siis, kui protsess ise tagastab nulli.
 final class RetryDiagnostics: @unchecked Sendable {
     private let lock = NSLock()
     private var processing = false
@@ -60,6 +65,7 @@ final class RetryDiagnostics: @unchecked Sendable {
             if errors.count < 8 { errors.append(line) }
         }
     }
+    /// Tagastab kuni kaheksa esimest probleemset rida, et veateade jääks loetavaks.
     var errorSummary: String? {
         lock.lock(); defer { lock.unlock() }
         return errors.isEmpty ? nil : errors.joined(separator: "\n")

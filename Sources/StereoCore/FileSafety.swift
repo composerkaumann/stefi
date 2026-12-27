@@ -2,14 +2,17 @@ import Foundation
 import Darwin
 import CryptoKit
 
+/// Näitab, kuidas kontrollitud tulemusele lõplik nimi anti. Meetod sõltub
+/// sihtfailisüsteemi võimalustest, mitte sellest, kas tee näeb välja nagu võrguketas.
 public enum PublicationMethod: String, Sendable {
     case exclusiveRename = "exclusive rename"
     case hardLink = "exclusive hard link"
     case exclusiveCopy = "exclusive copy with SHA-256 verification"
 }
 
-/// Error codes are returned explicitly so tests can reproduce unsupported SMB
-/// operations without changing the production path or relying on thread errno.
+/// Failitoimingute asendatavad teostused. Testid saavad tekitada lühikesi kirjutusi,
+/// võrgukatkestusi ja sulgemisvigu tegelikku võrguühendust katkestamata.
+/// Veakoodi tagastamine võimaldab testida tõrkeid lõime errno väärtusest sõltumata.
 struct PublicationOperations {
     var rename: (URL, URL) -> Int32
     var link: (URL, URL) -> Int32
@@ -30,12 +33,19 @@ struct PublicationOperations {
     }, write: { Darwin.write($0, $1, $2) })
 }
 
+/// Annab ajutisele tulemusele lõpliku nime olemasolevat sihtfaili asendamata.
+/// Ajutise kausta elutsükli eest vastutab teisenduse käivitaja.
 public enum FileSafety {
+    /// `lstat` kontrollib ka katkist sümbollinki. Tulemus on vaid eelteave, sest
+    /// mõni teine protsess võib kohe pärast kontrolli sama nimega faili luua.
     public static func exists(_ url: URL) -> Bool {
         var info = stat()
         return url.path.withCString { lstat($0, &info) == 0 }
     }
 
+    /// Proovib esmalt ainuõigusega ümbernimetamist, seejärel kõvalingi loomist
+    /// ja lõpuks uude faili kopeerimist. Nimekonflikt lõpetab töö igal sammul.
+    /// Kõvalingi ja koopia korral jääb ajutine tee kutsuja koristada.
     @discardableResult
     public static func publish(_ temporary: URL, to output: URL,
                                token: CancellationToken = CancellationToken(),
@@ -51,10 +61,12 @@ public enum FileSafety {
         let renameError = operations.rename(temporary, output)
         if renameError == 0 { return .exclusiveRename }
         if renameError == EEXIST { throw CleanupError.exists(output) }
-        // Do not hide permission, disk or network failures behind a fallback.
+        // Õiguste, ketta või võrgu vea korral edastame algse vea kohe kutsujale.
         guard [ENOTSUP, ENOSYS, EINVAL, EXDEV].contains(renameError) else { throw failure(renameError) }
 
         try token.check()
+        // Kõvalink annab samadele andmetele teise nime. Hiljem võib ajutise nime
+        // eemaldada, ilma et lõpliku nime kaudu kättesaadav sisu kaoks.
         let linkError = operations.link(temporary, output)
         if linkError == 0 {
             log("Saved using an exclusive hard link (network-compatible).\n")
@@ -68,9 +80,11 @@ public enum FileSafety {
         return .exclusiveCopy
     }
 
-    /// The SMB fallback uses O_EXCL, never a check followed by an overwriting
-    /// rename. No media is transferred to the Mac's local disk. The final name
-    /// is visible during copying; a failed copy may leave a partial file.
+    /// Loob sihtfaili ainuõigusega ning võrdleb lähteandmete ja tagasi loetud
+    /// andmete SHA-256 räsisid. Lõplik nimi on nähtav enne kopeerimise lõppu.
+    /// Teised protsessid ei tohiks faili olemasolu põhjal järeldada, et töö on valmis.
+    /// Kasutame O_EXCL-i, sest eraldi olemasolukontroll ja faili loomine jätaksid
+    /// teisele kirjutajale võimaluse vahepeal sama nimi kasutusele võtta.
     private static func exclusiveCopy(_ source: URL, to output: URL, token: CancellationToken,
                                       log: @escaping @Sendable (String) -> Void,
                                       operations: PublicationOperations) throws {
@@ -89,17 +103,20 @@ public enum FileSafety {
         var complete = false
         defer {
             if !closed { _ = operations.closeOutput(fd) }
-            // A pathname can be replaced between lstat and unlink.
+            // Vea korral anname teekonna kasutajale kontrollida. Automaatne kustutamine
+            // võiks tabada faili, mille teine protsess on sama nime alla tõstnud.
             if !complete {
                 log("Copy incomplete. Check for a partial file before retrying: \(output.path)\n")
             }
         }
         var identity = stat()
         guard fstat(fd, &identity) == 0 else { throw failure(errno) }
-        // Reuse one allocation across copying and read-back, including the final short block.
+        // Sama puhver teenindab mõlemat lugemiskäiku sõltumata faili suurusest.
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 4 * 1024 * 1024, alignment: 64)
         defer { buffer.deallocate() }
         guard let base = buffer.baseAddress else { throw failure(ENOMEM) }
+        // Tagastatud vaade kehtib ainult järgmise lugemiseni. Enne puhvri uut täitmist
+        // peab praeguse ploki nii räsima kui ka vajaduse korral lõpuni kirjutama.
         func readBlock(_ descriptor: Int32) throws -> UnsafeRawBufferPointer {
             while true {
                 try token.check()
@@ -117,6 +134,8 @@ public enum FileSafety {
             if block.isEmpty { break }
             sourceHash.update(bufferPointer: block)
             var offset = 0
+            // Üks edukas kirjutus võib hõlmata ainult osa plokist. Jätkame esimesest
+            // kirjutamata baidist. Nullpikkune kirjutus jätaks tsükli lõputult korduma.
             while offset < block.count {
                 try token.check()
                 let count = operations.write(fd, base.advanced(by: offset), block.count - offset)
@@ -131,6 +150,8 @@ public enum FileSafety {
             }
         }
         guard copied == sourceInfo.st_size else { throw failure(EIO) }
+        // Enne kontrolli palume failisüsteemil andmed salvestada. Seejärel kerime
+        // sama avatud faili algusse, et tee võimalik asendamine lugemist ei suunaks.
         guard operations.synchronize(fd) == 0 else { throw failure(errno) }
         guard lseek(fd, 0, SEEK_SET) == 0 else { throw failure(errno) }
         var outputHash = SHA256()
@@ -145,12 +166,13 @@ public enum FileSafety {
             throw CleanupError.message("Saved output did not pass its byte-for-byte verification.")
         }
         try token.check()
-        // Network filesystems can report deferred write errors on close.
-        // Never retry close because the descriptor number can be reused.
+        // Võrguketas võib kirjutusveast teatada alles sulgemisel. Sulgemist ei korrata,
+        // sest operatsioonisüsteem võib sama deskriptorinumbri juba uuesti kasutusele võtta.
         closed = true
         guard operations.closeOutput(fd) == 0 else { throw failure(errno) }
         try token.check()
-        // The verified file may have been removed or renamed during the copy.
+        // Võrdleme nime taga oleva faili seadet, inode’i ja pikkust. See kirjeldab
+        // kontrollihetke ega takista teisi rakendusi faili hiljem muutmast.
         var current = stat()
         guard output.path.withCString({ lstat($0, &current) }) == 0,
               current.st_dev == identity.st_dev, current.st_ino == identity.st_ino,
